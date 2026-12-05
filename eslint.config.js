@@ -22,18 +22,11 @@ module.exports = tseslint.config(
     }
   },
   {
+    // A classic script of the webview, not a module
     files: ['src/webview/**/*.js'],
     languageOptions: {
+      sourceType: 'script',
       globals: { ...globals.browser, acquireVsCodeApi: 'readonly' }
-    }
-  },
-  {
-    files: ['src/**/*.js'],
-    languageOptions: {
-      sourceType: 'commonjs'
-    },
-    rules: {
-      '@typescript-eslint/no-require-imports': 'off'
     }
   },
   {

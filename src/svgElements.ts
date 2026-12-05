@@ -27,12 +27,21 @@ export interface ElementRange {
  * rest of the document for every unclosed tag, which can freeze the extension
  * host, and it also cuts nested elements short.
  */
+const tagRegexes = new Map<string, RegExp>()
+
+/** Matches the opening and closing tags of `tagName` */
+function tagRegex(tagName: string): RegExp {
+  let regex = tagRegexes.get(tagName)
+  if (!regex) {
+    regex = new RegExp(`<${tagName}(?![\\w:.-])|</${tagName}\\s*>`, 'gi')
+    tagRegexes.set(tagName, regex)
+  }
+  return regex
+}
+
 export function findElements(content: string, tagName: string): ElementRange[] {
-  const tokens = [
-    ...content.matchAll(
-      new RegExp(`<${tagName}(?![\\w:.-])|</${tagName}\\s*>`, 'gi')
-    )
-  ]
+  // matchAll() works on a copy of the regex, so sharing it is safe
+  const tokens = [...content.matchAll(tagRegex(tagName))]
   const openTags: number[] = []
   const elements: ElementRange[] = []
 

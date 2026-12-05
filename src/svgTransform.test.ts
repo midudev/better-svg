@@ -479,30 +479,22 @@ describe('spread attributes', () => {
   })
 
   it('should restore spread attributes in convertSvgToJsx', () => {
-    // Note: restoreEncodedAttributes happens BEFORE restore spread logic.
-    // So convertSvgToJsx expects restored attribute names?
-    // Wait, convertSvgToJsx calls restoreEncodedAttributes (generic) FIRST.
-    // So it converts data-better-svg-temp-data-spread-0 to data-spread-0.
-    // Then spread logic picks it up.
-    // So input to convertSvgToJsx logic can be the protected version OR the raw version (if coming from tests).
-    // If we test the WHOLE flow (roundtrip), it works.
-    // If we directly test convertSvgToJsx with protected string, it should work.
-
-    // Let's test what 'convertSvgToJsx' does.
-    // If input is PROTECTED spread:
+    // The protected attribute is restored first, then the spread is decoded
     const input =
       '<svg data-better-svg-temp-data-spread-0="__JSX_BASE64__cHJvcHM=__"><path /></svg>'
     const expected = '<svg {...props}><path /></svg>'
     assert.strictEqual(convertSvgToJsx(input), expected)
   })
 
-  // Keep old test for legacy/unprotected case?
-  // RestoreEncodedAttributes just restores known prefix. If it's not there, it does nothing.
-  // So data-spread-0 works too.
-  it('should restore unwrapped spread attributes (legacy check)', () => {
+  it('should restore unwrapped spread attributes', () => {
     const input = '<svg data-spread-0="__JSX_BASE64__cHJvcHM=__"><path /></svg>'
     const expected = '<svg {...props}><path /></svg>'
     assert.strictEqual(convertSvgToJsx(input), expected)
+  })
+
+  it('should keep the data-spread attributes of the author', () => {
+    const input = '<svg data-spread-1="x"><path /></svg>'
+    assert.strictEqual(convertSvgToJsx(input), input)
   })
 
   it('should handle roundtrip with spread attributes', () => {

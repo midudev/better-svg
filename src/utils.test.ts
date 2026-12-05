@@ -5,7 +5,6 @@ import {
   debounce,
   ensureMinimumSize,
   formatBytes,
-  formatKilobytes,
   propagateRootStroke
 } from './utils'
 
@@ -19,21 +18,13 @@ describe('formatBytes', () => {
   })
 })
 
-describe('formatKilobytes', () => {
-  it('formats bytes as KB', () => {
-    assert.strictEqual(formatKilobytes(1536), '1.50 KB')
-  })
-})
-
 describe('calculateSavings', () => {
-  it('returns raw and formatted size information', () => {
+  it('returns the sizes and the percentage saved', () => {
     const result = calculateSavings('a'.repeat(2048), 'a'.repeat(1024))
 
     assert.strictEqual(result.originalSize, 2048)
     assert.strictEqual(result.optimizedSize, 1024)
     assert.strictEqual(result.savingPercent, '50.00')
-    assert.strictEqual(result.originalSizeFormatted, '2.00 KB')
-    assert.strictEqual(result.optimizedSizeFormatted, '1.00 KB')
   })
 })
 
@@ -47,6 +38,16 @@ describe('propagateRootStroke', () => {
 
     assert.match(pathTag, /\bstroke="currentColor"/)
     assert.match(circleTag, /\bstroke="red"/)
+  })
+
+  it('does not mistake elements whose name starts like a shape for one', () => {
+    const svg =
+      '<svg stroke="red"><linearGradient id="g"/><rect width="1"/></svg>'
+
+    assert.strictEqual(
+      propagateRootStroke(svg),
+      '<svg stroke="red"><linearGradient id="g"/><rect width="1" stroke="red"/></svg>'
+    )
   })
 })
 

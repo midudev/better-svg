@@ -21,8 +21,10 @@ import {
 } from './svgTransform'
 import { findElements, replaceElements } from './svgElements'
 import {
+  addRootSvgAttributes,
   ensureMinimumSize,
   getAttribute,
+  getRootSvgTag,
   propagateRootStroke,
   removeAttribute
 } from './utils'
@@ -291,39 +293,25 @@ function preparePreviewSvg(
 }
 
 function ensureXmlns(svgContent: string): string {
-  const svgOpenTagMatch = svgContent.match(/<svg[^>]*>/i)
-  const hasXmlnsInRoot =
-    svgOpenTagMatch && /xmlns\s*=\s*["']/.test(svgOpenTagMatch[0])
-
-  if (hasXmlnsInRoot) {
+  const rootTag = getRootSvgTag(svgContent)
+  if (rootTag && getAttribute(rootTag, 'xmlns') !== null) {
     return svgContent
   }
 
-  return svgContent.replace(/<svg/i, '<svg xmlns="http://www.w3.org/2000/svg"')
+  return addRootSvgAttributes(svgContent, 'xmlns="http://www.w3.org/2000/svg"')
 }
 
 function ensureRootViewBox(
   svgContent: string,
   symbol: SvgSymbolDefinition | undefined
 ): string {
-  if (!symbol) {
+  const rootTag = getRootSvgTag(svgContent)
+  const viewBox = symbol && getAttribute(symbol.attrs, 'viewBox')
+  if (!rootTag || !viewBox || getAttribute(rootTag, 'viewBox') !== null) {
     return svgContent
   }
 
-  const svgOpenTagMatch = svgContent.match(/<svg[^>]*>/i)
-  if (!svgOpenTagMatch || /\bviewBox\s*=/.test(svgOpenTagMatch[0])) {
-    return svgContent
-  }
-
-  const viewBox = getAttribute(symbol.attrs, 'viewBox')
-  if (!viewBox) {
-    return svgContent
-  }
-
-  return svgContent.replace(
-    /<svg\b[^>]*>/i,
-    (tag) => `${tag.slice(0, -1)} viewBox="${viewBox}">`
-  )
+  return addRootSvgAttributes(svgContent, `viewBox="${viewBox}"`)
 }
 
 function getSymbolIds(svgContent: string): Set<string | null> {

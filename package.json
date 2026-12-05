@@ -232,7 +232,7 @@
     "copy-webview": "mkdir -p dist/webview && cp src/webview/index.html src/webview/styles.css src/webview/main.js dist/webview/",
     "test": "node --import tsx --test src/*.test.ts",
     "lint": "eslint src",
-    "debug-svg": "node src/debug_svgo.js",
+    "debug-svg": "node --import tsx src/debug_svgo.ts",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },

@@ -45,10 +45,6 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / 1024).toFixed(2)} KB`
 }
 
-export function formatKilobytes(bytes: number): string {
-  return `${(bytes / 1024).toFixed(2)} KB`
-}
-
 /**
  * Calculates savings between original and optimized content
  */
@@ -64,47 +60,34 @@ export function calculateSavings(
       : ((originalSize - optimizedSize) / originalSize) * 100
   ).toFixed(2)
 
-  return {
-    originalSize,
-    optimizedSize,
-    savingPercent,
-    originalSizeFormatted: formatBytes(originalSize),
-    optimizedSizeFormatted: formatBytes(optimizedSize)
-  }
+  return { originalSize, optimizedSize, savingPercent }
+}
+
+const SHAPE_TAG_REGEX =
+  /<(path|line|polyline|polygon|circle|ellipse|rect)\b([^>]*?)(\/?>)/gi
+
+export function getRootSvgTag(svgContent: string): string | null {
+  return svgContent.match(/<svg\b[^>]*>/i)?.[0] ?? null
 }
 
 export function propagateRootStroke(svgContent: string): string {
-  const svgOpenTagMatch = svgContent.match(/<svg[^>]*>/i)
-  if (!svgOpenTagMatch) return svgContent
-
-  const svgOpenTag = svgOpenTagMatch[0]
-  const stroke = getAttribute(svgOpenTag, 'stroke')
+  const svgOpenTag = getRootSvgTag(svgContent)
+  const stroke = svgOpenTag && getAttribute(svgOpenTag, 'stroke')
 
   if (!stroke) {
     return svgContent
   }
 
-  const shapeElements = [
-    'path',
-    'line',
-    'polyline',
-    'polygon',
-    'circle',
-    'ellipse',
-    'rect'
-  ]
-  const shapeRegex = new RegExp(
-    `<(${shapeElements.join('|')})([^>]*?)(\\/?>)`,
-    'gi'
-  )
+  return svgContent.replace(
+    SHAPE_TAG_REGEX,
+    (match, tagName, attrs, ending) => {
+      if (getAttribute(attrs, 'stroke') !== null) {
+        return match
+      }
 
-  return svgContent.replace(shapeRegex, (match, tagName, attrs, ending) => {
-    if (getAttribute(attrs, 'stroke') !== null) {
-      return match
+      return `<${tagName}${attrs || ''} stroke="${stroke}"${ending}`
     }
-
-    return `<${tagName}${attrs || ''} stroke="${stroke}"${ending}`
-  })
+  )
 }
 
 export function ensureMinimumSize(svgContent: string, minSize: number): string {
@@ -167,14 +150,23 @@ function parsePixels(value: string | null): number {
     : 0
 }
 
+const attributeRegexes = new Map<string, RegExp>()
+
 /**
  * Matches a whole attribute name: `width` must not match `stroke-width`.
+ * The few names in use are compiled once: this runs for every preview.
  */
 function attributeRegex(name: string, flags = 'i'): RegExp {
-  return new RegExp(
-    `(?<![\\w:.-])${escapeRegExp(name)}\\s*=\\s*(["'])([\\s\\S]*?)\\1`,
-    flags
-  )
+  const key = `${flags} ${name}`
+  let regex = attributeRegexes.get(key)
+  if (!regex) {
+    regex = new RegExp(
+      `(?<![\\w:.-])${escapeRegExp(name)}\\s*=\\s*(["'])([\\s\\S]*?)\\1`,
+      flags
+    )
+    attributeRegexes.set(key, regex)
+  }
+  return regex
 }
 
 export function getAttribute(attrs: string, name: string): string | null {
@@ -185,7 +177,10 @@ export function removeAttribute(attrs: string, name: string): string {
   return attrs.replace(attributeRegex(name, 'gi'), '')
 }
 
-function addRootSvgAttributes(svgContent: string, attributes: string): string {
+export function addRootSvgAttributes(
+  svgContent: string,
+  attributes: string
+): string {
   return svgContent.replace(/<svg\b/i, (match) => `${match} ${attributes}`)
 }
 

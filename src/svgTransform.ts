@@ -16,53 +16,73 @@
 
 import { replaceElements } from './svgElements'
 
-const BASE64_PREFIX = '__JSX_BASE64__'
 const BASE64_SUFFIX = '__'
-const BLADE_BASE64_PREFIX = '__BLADE_BASE64__'
-const BLADE_BASE64_SUFFIX = '__'
-const TEMPLATE_BASE64_PREFIX = '__TPL_BASE64__'
-const TEMPLATE_BASE64_SUFFIX = '__'
-const RAW_BASE64_PREFIX = '__RAW_BASE64__'
-const RAW_BASE64_SUFFIX = '__'
+
+interface Base64Codec {
+  prefix: string
+  /** Matches every token of this codec */
+  tokens: RegExp
+  encode: (content: string) => string
+  decode: (token: string) => string | null
+}
+
+/**
+ * Hides code that isn't valid XML from SVGO behind `__<NAME>_BASE64__…__`
+ * tokens, which only contain characters that are safe in an attribute value.
+ */
+function createBase64Codec(name: string): Base64Codec {
+  const prefix = `__${name}_BASE64__`
+
+  return {
+    prefix,
+    tokens: new RegExp(`${prefix}[A-Za-z0-9+/=]*${BASE64_SUFFIX}`, 'g'),
+    encode: (content) =>
+      prefix + Buffer.from(content).toString('base64') + BASE64_SUFFIX,
+    decode: (token) =>
+      token.startsWith(prefix) && token.endsWith(BASE64_SUFFIX)
+        ? decodeBase64(token.slice(prefix.length, -BASE64_SUFFIX.length))
+        : null
+  }
+}
+
+function decodeBase64(value: string): string {
+  return Buffer.from(value, 'base64').toString('utf-8')
+}
+
+function decodeTokens(
+  content: string,
+  codec: Base64Codec,
+  wrap = (code: string) => code
+): string {
+  return content.replace(codec.tokens, (token) => {
+    const decoded = codec.decode(token)
+    return decoded === null ? token : wrap(decoded)
+  })
+}
+
+const jsxCodec = createBase64Codec('JSX')
+const bladeCodec = createBase64Codec('BLADE')
+const templateCodec = createBase64Codec('TPL')
+const rawCodec = createBase64Codec('RAW')
+// Attribute values that hold one of these tokens must be hidden from SVGO
+const PROTECTED_PREFIXES = [jsxCodec, bladeCodec, templateCodec].map(
+  ({ prefix }) => prefix
+)
+
 const JSX_TOKEN_REGEX =
   /=(["'])__JSX_BASE64__([A-Za-z0-9+/=]*)__\1|__JSX_BASE64__([A-Za-z0-9+/=]*)__/g
 // Real Blade directives are short; the limit keeps unclosed ones cheap to scan.
 const MAX_BLADE_ARGUMENTS_LENGTH = 2000
-const TEMPLATE_TOKEN_REGEX = /__TPL_BASE64__[A-Za-z0-9+/=]*__/g
 
-function encodeJsx(content: string): string {
-  return BASE64_PREFIX + Buffer.from(content).toString('base64') + BASE64_SUFFIX
-}
-
-function decodeJsx(content: string): string | null {
-  if (content.startsWith(BASE64_PREFIX) && content.endsWith(BASE64_SUFFIX)) {
-    const b64 = content.slice(BASE64_PREFIX.length, -BASE64_SUFFIX.length)
-    return Buffer.from(b64, 'base64').toString('utf-8')
-  }
-  return null
-}
-
-function encodeRaw(content: string): string {
-  return (
-    RAW_BASE64_PREFIX +
-    Buffer.from(content).toString('base64') +
-    RAW_BASE64_SUFFIX
-  )
-}
-
-function decodeRaw(content: string): string | null {
-  if (
-    content.startsWith(RAW_BASE64_PREFIX) &&
-    content.endsWith(RAW_BASE64_SUFFIX)
-  ) {
-    const b64 = content.slice(
-      RAW_BASE64_PREFIX.length,
-      -RAW_BASE64_SUFFIX.length
-    )
-    return Buffer.from(b64, 'base64').toString('utf-8')
-  }
-  return null
-}
+// Svelte: on:, bind:, class:, use:, let:, animate:, transition:
+// Vue: v-, :, @
+// Astro: client:
+const DIRECTIVE_PREFIX =
+  'v-|client:|on:|bind:|class:|use:|let:|animate:|transition:|[:@]'
+const DIRECTIVE_NAME_REGEX = new RegExp(`^(?:${DIRECTIVE_PREFIX})`)
+const DIRECTIVE_ATTRIBUTE_REGEX = new RegExp(
+  `(?:\\s|^)(?:${DIRECTIVE_PREFIX})[a-zA-Z0-9-.:]+`
+)
 
 /**
  * Restores every encoded JSX expression, including the ones nested in others:
@@ -72,58 +92,11 @@ function restoreJsxExpressions(content: string): string {
   return content.replace(
     JSX_TOKEN_REGEX,
     (_match, _quote, attributeValue, textValue) => {
-      const decoded = Buffer.from(
-        attributeValue ?? textValue,
-        'base64'
-      ).toString('utf-8')
+      const decoded = decodeBase64(attributeValue ?? textValue)
       const expression = `{${restoreJsxExpressions(decoded)}}`
       return attributeValue === undefined ? expression : `=${expression}`
     }
   )
-}
-
-function encodeTemplate(content: string): string {
-  return (
-    TEMPLATE_BASE64_PREFIX +
-    Buffer.from(content).toString('base64') +
-    TEMPLATE_BASE64_SUFFIX
-  )
-}
-
-function decodeTemplate(content: string): string | null {
-  if (
-    content.startsWith(TEMPLATE_BASE64_PREFIX) &&
-    content.endsWith(TEMPLATE_BASE64_SUFFIX)
-  ) {
-    const b64 = content.slice(
-      TEMPLATE_BASE64_PREFIX.length,
-      -TEMPLATE_BASE64_SUFFIX.length
-    )
-    return Buffer.from(b64, 'base64').toString('utf-8')
-  }
-  return null
-}
-
-function encodeBlade(content: string): string {
-  return (
-    BLADE_BASE64_PREFIX +
-    Buffer.from(content).toString('base64') +
-    BLADE_BASE64_SUFFIX
-  )
-}
-
-function decodeBlade(content: string): string | null {
-  if (
-    content.startsWith(BLADE_BASE64_PREFIX) &&
-    content.endsWith(BLADE_BASE64_SUFFIX)
-  ) {
-    const b64 = content.slice(
-      BLADE_BASE64_PREFIX.length,
-      -BLADE_BASE64_SUFFIX.length
-    )
-    return Buffer.from(b64, 'base64').toString('utf-8')
-  }
-  return null
 }
 
 export interface OptimizationOptions {
@@ -436,108 +409,65 @@ function replaceBladeAttributeValues(tagContent: string): string {
         return match
       }
 
-      return `${attr}${equals}${quote}${encodeBlade(value)}${quote}`
+      return `${attr}${equals}${quote}${bladeCodec.encode(value)}${quote}`
     }
   )
 }
 
-function replaceBladeStandaloneTokensInTag(
-  tagContent: string,
-  createTokenAttribute: (token: string) => string
-): string {
-  let result = ''
-  let currentIndex = 0
-  let inString = false
-  let stringChar = ''
+/**
+ * Scans the tag that starts at `startIdx`, skipping quoted values and Blade
+ * syntax (both may contain `>`). Calls `onBladeToken` with the range of each
+ * Blade echo or directive outside quotes, and returns the index after the `>`
+ * that closes the tag.
+ */
+function scanTag(
+  content: string,
+  startIdx: number,
+  onBladeToken?: (start: number, end: number) => void
+): number | null {
+  let quote = ''
 
-  while (currentIndex < tagContent.length) {
-    const char = tagContent[currentIndex]
-    const prevChar = tagContent[currentIndex - 1]
+  for (let i = startIdx + 1; i < content.length;) {
+    const char = content[i]
 
-    if (inString) {
-      result += char
-      if (char === stringChar && prevChar !== '\\') {
-        inString = false
+    if (quote) {
+      if (char === quote && content[i - 1] !== '\\') quote = ''
+      i++
+    } else if (char === '"' || char === "'") {
+      quote = char
+      i++
+    } else if (char === '>') {
+      return i + 1
+    } else {
+      const tokenEnd =
+        findBladeEchoEnd(content, i) ?? findBladeDirectiveEnd(content, i)
+      if (tokenEnd === null) {
+        i++
+      } else {
+        onBladeToken?.(i, tokenEnd)
+        i = tokenEnd
       }
-      currentIndex++
-      continue
     }
-
-    if (char === '"' || char === "'") {
-      inString = true
-      stringChar = char
-      result += char
-      currentIndex++
-      continue
-    }
-
-    const echoEnd = findBladeEchoEnd(tagContent, currentIndex)
-    if (echoEnd !== null) {
-      result += createTokenAttribute(tagContent.slice(currentIndex, echoEnd))
-      currentIndex = echoEnd
-      continue
-    }
-
-    const directiveEnd = findBladeDirectiveEnd(tagContent, currentIndex)
-    if (directiveEnd !== null) {
-      result += createTokenAttribute(
-        tagContent.slice(currentIndex, directiveEnd)
-      )
-      currentIndex = directiveEnd
-      continue
-    }
-
-    result += char
-    currentIndex++
-  }
-
-  return result
-}
-
-function findTagEnd(content: string, startIdx: number): number | null {
-  let currentIndex = startIdx + 1
-  let inString = false
-  let stringChar = ''
-
-  while (currentIndex < content.length) {
-    const char = content[currentIndex]
-    const prevChar = content[currentIndex - 1]
-
-    if (inString) {
-      if (char === stringChar && prevChar !== '\\') {
-        inString = false
-      }
-      currentIndex++
-      continue
-    }
-
-    if (char === '"' || char === "'") {
-      inString = true
-      stringChar = char
-      currentIndex++
-      continue
-    }
-
-    const echoEnd = findBladeEchoEnd(content, currentIndex)
-    if (echoEnd !== null) {
-      currentIndex = echoEnd
-      continue
-    }
-
-    const directiveEnd = findBladeDirectiveEnd(content, currentIndex)
-    if (directiveEnd !== null) {
-      currentIndex = directiveEnd
-      continue
-    }
-
-    if (char === '>') {
-      return currentIndex
-    }
-
-    currentIndex++
   }
 
   return null
+}
+
+function replaceBladeTokensInTag(
+  tag: string,
+  createTokenAttribute: (token: string) => string
+): string {
+  let result = ''
+  let copiedIndex = 0
+
+  scanTag(tag, 0, (start, end) => {
+    result +=
+      tag.slice(copiedIndex, start) +
+      createTokenAttribute(tag.slice(start, end))
+    copiedIndex = end
+  })
+
+  return result + tag.slice(copiedIndex)
 }
 
 function replaceBladeSyntaxInTags(content: string): string {
@@ -545,39 +475,29 @@ function replaceBladeSyntaxInTags(content: string): string {
   let currentIndex = 0
   let bladeTokenIndex = 0
 
-  const createTokenAttribute = (token: string): string => {
-    return `data-better-svg-temp-blade-${bladeTokenIndex++}="${encodeBlade(token)}"`
-  }
+  const createTokenAttribute = (token: string): string =>
+    `data-better-svg-temp-blade-${bladeTokenIndex++}="${bladeCodec.encode(token)}"`
 
   while (currentIndex < content.length) {
     const tagStartIdx = content.indexOf('<', currentIndex)
-    if (tagStartIdx === -1) {
-      result += content.slice(currentIndex)
-      break
-    }
+    if (tagStartIdx === -1) break
 
-    result += content.slice(currentIndex, tagStartIdx)
+    const tagEndIdx = scanTag(content, tagStartIdx)
+    if (tagEndIdx === null) break
 
-    const tagEndIdx = findTagEnd(content, tagStartIdx)
-    if (tagEndIdx === null) {
-      result += content.slice(tagStartIdx)
-      break
-    }
-
-    let tagContent = content.slice(tagStartIdx, tagEndIdx + 1)
-    if (!/^<[/!?]/.test(tagContent)) {
-      tagContent = replaceBladeAttributeValues(tagContent)
-      tagContent = replaceBladeStandaloneTokensInTag(
-        tagContent,
+    let tag = content.slice(tagStartIdx, tagEndIdx)
+    if (!/^<[/!?]/.test(tag)) {
+      tag = replaceBladeTokensInTag(
+        replaceBladeAttributeValues(tag),
         createTokenAttribute
       )
     }
 
-    result += tagContent
-    currentIndex = tagEndIdx + 1
+    result += content.slice(currentIndex, tagStartIdx) + tag
+    currentIndex = tagEndIdx
   }
 
-  return result
+  return result + content.slice(currentIndex)
 }
 
 /**
@@ -589,12 +509,7 @@ export function isJsxSvg(svgContent: string): boolean {
     return true
   }
 
-  // Check for className attribute
-  if (/\bclassName=/.test(svgContent)) {
-    return true
-  }
-
-  // Check for any known JSX camelCase attributes
+  // Check for className and any known JSX camelCase attributes
   for (const [, name] of svgContent.matchAll(/\b([a-zA-Z]+)=/g)) {
     if (name && jsxToSvgNames.has(name)) {
       return true
@@ -602,24 +517,8 @@ export function isJsxSvg(svgContent: string): boolean {
   }
 
   // Check for Astro/Svelte/Vue directives with : or @
-  // Svelte: on:, bind:, class:, use:, let:, animate:, transition:
-  // Vue: v-, :, @
-  // Astro: client:
-  if (
-    /(?:\s|^)(v-|client:|on:|bind:|class:|use:|let:|animate:|transition:|[:@])[a-zA-Z0-9-.:]+/.test(
-      svgContent
-    )
-  ) {
-    // Verify it's not a standard namespace
-    const matches = svgContent.match(
-      /(?:\s|^)(v-|client:|on:|bind:|class:|use:|let:|animate:|transition:|[:@])[a-zA-Z0-9-.:]+/g
-    )
-    if (matches) {
-      for (const m of matches) {
-        const attr = m.trim()
-        if (!/^(xmlns|xlink|xml|sketch):/.test(attr)) return true
-      }
-    }
+  if (DIRECTIVE_ATTRIBUTE_REGEX.test(svgContent)) {
+    return true
   }
 
   // Check for line comments // (common in JSX)
@@ -669,7 +568,7 @@ function replaceJsxExpressions(content: string): string {
     content,
     '={',
     1,
-    (expression) => `="${encodeJsx(expression)}"`
+    (expression) => `="${jsxCodec.encode(expression)}"`
   )
 }
 
@@ -706,7 +605,7 @@ function replaceTextInterpolations(
 
     result += content.slice(currentIndex, startIdx)
     if (!isComment || (keepComments && isText)) {
-      result += encodeJsx(content.slice(startIdx + 1, end - 1))
+      result += jsxCodec.encode(content.slice(startIdx + 1, end - 1))
     }
     currentIndex = end
     // Angle brackets inside the expression are not tags of this level
@@ -723,7 +622,7 @@ function replaceJsxSpreads(content: string): string {
     '{...',
     0,
     (expression) =>
-      `data-spread-${spreadIndex++}="${encodeJsx(expression.trim())}"`
+      `data-spread-${spreadIndex++}="${jsxCodec.encode(expression.trim())}"`
   )
 }
 
@@ -734,7 +633,7 @@ function replaceJsxSpreads(content: string): string {
  * trip the preview's brace validation. Tokens are restored on the way back.
  */
 function replaceTemplateInterpolations(content: string): string {
-  return replaceBraces(content, '${', 1, encodeTemplate)
+  return replaceBraces(content, '${', 1, templateCodec.encode)
 }
 
 /**
@@ -742,7 +641,7 @@ function replaceTemplateInterpolations(content: string): string {
  * (e.g. `fill="${color}"` becomes `fill=""` rather than showing the token).
  */
 export function stripTemplatePlaceholders(content: string): string {
-  return content.replace(TEMPLATE_TOKEN_REGEX, '')
+  return content.replace(templateCodec.tokens, '')
 }
 
 /**
@@ -783,16 +682,11 @@ function protectEncodedAttributes(content: string): string {
       if (attr.startsWith('data-better-svg-temp-')) return match
 
       // Decide if we should protect this attribute
-      const isEncoded =
-        value?.includes(BASE64_PREFIX) ||
-        value?.includes(BLADE_BASE64_PREFIX) ||
-        value?.includes(TEMPLATE_BASE64_PREFIX)
-      const isDirective =
-        /^(client:|v-|on:|bind:|class:|use:|let:|animate:|transition:|[:@])/.test(
-          attr
-        ) && !/^(xmlns|xlink|xml|sketch):/.test(attr)
+      const isEncoded = PROTECTED_PREFIXES.some((prefix) =>
+        value?.includes(prefix)
+      )
 
-      if (!isEncoded && !isDirective) {
+      if (!isEncoded && !DIRECTIVE_NAME_REGEX.test(attr)) {
         return match
       }
 
@@ -805,7 +699,7 @@ function protectEncodedAttributes(content: string): string {
       if (value !== undefined) {
         // Code such as `a && b` or `foo("bar")` is not a valid XML attribute value
         const safeValue = /["&<>{}\n]/.test(value)
-          ? encodeRaw(quote + value + quote)
+          ? rawCodec.encode(quote + value + quote)
           : value
         return `data-better-svg-temp-${safeAttr}="${safeValue}"`
       } else {
@@ -822,8 +716,7 @@ function restoreEncodedAttributes(content: string): string {
     /data-better-svg-temp-([a-zA-Z0-9-_]+)="([^"]*)"/g,
     (match, safeAttr, value) => {
       if (/^blade-\d+$/.test(safeAttr)) {
-        const decoded = decodeBlade(value)
-        return decoded ?? match
+        return bladeCodec.decode(value) ?? match
       }
 
       const attr = safeAttr
@@ -834,7 +727,7 @@ function restoreEncodedAttributes(content: string): string {
       if (value === '__BOOLEAN__') {
         return attr
       }
-      return `${attr}=${decodeRaw(value) ?? `"${value}"`}`
+      return `${attr}=${rawCodec.decode(value) ?? `"${value}"`}`
     }
   )
 }
@@ -853,9 +746,9 @@ export function convertJsxToPreviewSvg(
   return convertJsxToSvg(svgContent, options).replace(
     /data-better-svg-temp-([\w-]+)="(__JSX_BASE64__[^"]*)"/g,
     (match, safeAttr, token) => {
-      const literal = decodeJsx(token)?.match(STATIC_VALUE_REGEX)
+      const literal = jsxCodec.decode(token)?.match(STATIC_VALUE_REGEX)
       const value = literal?.slice(1).find((group) => group !== undefined)
-      if (value === undefined || value.includes(TEMPLATE_BASE64_PREFIX)) {
+      if (value === undefined || value.includes(templateCodec.prefix)) {
         return match
       }
       return `${safeAttr.replace(/__COLON__/g, ':')}="${value}"`
@@ -864,6 +757,10 @@ export function convertJsxToPreviewSvg(
 }
 
 const STYLE_BLOCK_PLACEHOLDER = '__BESVG_STYLE_BLOCK_'
+const STYLE_BLOCK_TOKEN_REGEX = new RegExp(
+  `${STYLE_BLOCK_PLACEHOLDER}(\\d+)__`,
+  'g'
+)
 
 /**
  * Pull every `<style>…</style>` block out of the content and replace it with a
@@ -887,7 +784,7 @@ function restoreStyleBlocks(content: string, store: string[]): string {
   }
 
   return content.replace(
-    new RegExp(`${STYLE_BLOCK_PLACEHOLDER}(\\d+)__`, 'g'),
+    STYLE_BLOCK_TOKEN_REGEX,
     (match, index) => store[Number(index)] ?? match
   )
 }
@@ -955,25 +852,9 @@ export function convertSvgToJsx(
   // Restore protected attributes first
   svgContent = restoreEncodedAttributes(svgContent)
 
-  // Decode Blade expressions in attribute values before JSX expression decoding.
-  svgContent = svgContent.replace(
-    /([a-zA-Z0-9-:@.]+)=(["'])(__BLADE_BASE64__[^"']*?__)\2/g,
-    (match, attr, quote, value) => {
-      const decoded = decodeBlade(value)
-      if (decoded !== null) {
-        return `${attr}=${quote}${decoded}${quote}`
-      }
-      return match
-    }
-  )
-
-  svgContent = svgContent.replace(
-    /__BLADE_BASE64__[A-Za-z0-9+/=]+__/g,
-    (value) => {
-      const decoded = decodeBlade(value)
-      return decoded ?? value
-    }
-  )
+  // Decode Blade expressions (also the ones in attribute values) before the
+  // JSX expressions.
+  svgContent = decodeTokens(svgContent, bladeCodec)
 
   if (options.useCamelCase) {
     // Convert class to className and kebab-case attributes to camelCase
@@ -983,30 +864,17 @@ export function convertSvgToJsx(
   // Restore spread attributes
   svgContent = svgContent.replace(
     /\bdata-spread-\d+="([^"]*)"/g,
-    (_match, value) => {
-      const decoded = decodeJsx(value)
-      // If it wasn't encoded (legacy/fallback), try simple unescape or keep as is?
-      // Just handling our new logic:
-      if (decoded !== null) {
-        return `{...${decoded}}`
-      }
-      // Fallback for old behavior (though we overwrote it) or other cases
-      const unescaped = value
-        .replace(/&quot;/g, '"')
-        .replace(/&gt;/g, '>')
-        .replace(/&lt;/g, '<')
-        .replace(/&amp;/g, '&')
-      return `{...${unescaped}}`
+    (match, value) => {
+      // Other values are attributes of the author that happen to share the name
+      const decoded = jsxCodec.decode(value)
+      return decoded === null ? match : `{...${decoded}}`
     }
   )
 
   svgContent = restoreJsxExpressions(svgContent)
 
   // Restore template-literal interpolations: token -> ${expr}
-  svgContent = svgContent.replace(TEMPLATE_TOKEN_REGEX, (token) => {
-    const decoded = decodeTemplate(token)
-    return decoded !== null ? `\${${decoded}}` : token
-  })
+  svgContent = decodeTokens(svgContent, templateCodec, (code) => `\${${code}}`)
 
   return svgContent
 }
