@@ -6,7 +6,7 @@ import {
   ensureMinimumSize,
   formatBytes,
   propagateRootStroke
-} from './utils'
+} from './utils.ts'
 
 describe('formatBytes', () => {
   it('formats bytes below 1 KB as bytes', () => {

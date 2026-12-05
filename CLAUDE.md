@@ -7,7 +7,11 @@ webview is in `src/webview/`.
 
 ## Common commands
 
-- `pnpm test` — run the unit tests (`node --test`).
+- `pnpm test` — run the unit tests (`node --test`). Node (>= 22.18) runs the
+  TypeScript sources directly, without tsx: relative imports need the `.ts`
+  extension and only erasable syntax is allowed (`tsc` enforces both).
+  `src/package.json` makes `src/` ESM; `extension.test.ts` resolves the
+  `vscode` module to `vscodeStub.ts` with `registerHooks`.
 - `pnpm check` / `pnpm lint` / `pnpm format:check` — quality gates.
 - `pnpm install:local` — build the `.vsix` and (re)install + reload local
   editors. Restrict with `EDITORS="code" pnpm install:local`.

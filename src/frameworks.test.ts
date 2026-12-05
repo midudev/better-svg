@@ -4,8 +4,8 @@ import { readFileSync } from 'node:fs'
 import {
   prepareForOptimization,
   finalizeAfterOptimization
-} from './svgTransform'
-import { SUPPORTED_LANGUAGES } from './consts'
+} from './svgTransform.ts'
+import { SUPPORTED_LANGUAGES } from './consts.ts'
 
 describe('Astro Support', () => {
   it('should handle Astro expression syntax (similar to JSX)', () => {

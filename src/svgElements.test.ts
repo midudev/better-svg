@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert'
-import { findElements, replaceElements } from './svgElements'
+import { findElements, replaceElements } from './svgElements.ts'
 
 const find = (content: string, tagName = 'svg') =>
   findElements(content, tagName).map(({ start, end }) =>

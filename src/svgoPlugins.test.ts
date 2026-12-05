@@ -2,7 +2,7 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert'
 import { readFileSync } from 'node:fs'
 import { optimize } from 'svgo'
-import { getSvgoPlugins, type SvgoOptions } from './svgoPlugins'
+import { getSvgoPlugins, type SvgoOptions } from './svgoPlugins.ts'
 
 const baseOptions: SvgoOptions = {
   removeClasses: true,

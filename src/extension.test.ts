@@ -1,21 +1,23 @@
 import { afterEach, beforeEach, describe, it, mock } from 'node:test'
 import assert from 'node:assert'
-import Module, { createRequire } from 'node:module'
-import { createVscodeStub, type VscodeStub } from './vscodeStub'
+import { registerHooks } from 'node:module'
+import {
+  createVscodeStub,
+  useVscodeStub,
+  type VscodeStub
+} from './vscodeStub.ts'
 
-// `vscode` only exists inside the editor
+// `vscode` only exists inside the editor: the stub takes its place
+const stubUrl = new URL('./vscodeStub.ts', import.meta.url).href
+registerHooks({
+  resolve: (specifier, context, nextResolve) =>
+    specifier === 'vscode'
+      ? { url: stubUrl, shortCircuit: true }
+      : nextResolve(specifier, context)
+})
+const { activate } = await import('./extension.ts')
+
 let stub: VscodeStub
-const vscode = createVscodeStub().api
-const moduleLoader = Module as unknown as {
-  _load: (request: string, ...args: unknown[]) => unknown
-}
-const load = moduleLoader._load
-moduleLoader._load = function (request, ...args) {
-  return request === 'vscode' ? vscode : load.call(this, request, ...args)
-}
-const { activate } = createRequire(__filename)(
-  './extension'
-) as typeof import('./extension')
 
 const ICON = '<svg viewBox="0 0 24 24"><path d="M0 0h24v24H0z"/></svg>'
 const COLOR_ICON = ICON.replace('<svg', '<svg fill="currentColor"')
@@ -29,7 +31,7 @@ describe('extension', () => {
   beforeEach(() => {
     mock.timers.enable({ apis: ['setTimeout'] })
     stub = createVscodeStub()
-    Object.assign(vscode, stub.api)
+    useVscodeStub(stub.api)
     context.extensionUri = stub.api.Uri.parse('file:///extension')
     context.subscriptions = []
     activate(context as any)

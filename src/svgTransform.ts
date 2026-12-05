@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { replaceElements } from './svgElements'
+import { replaceElements } from './svgElements.ts'
 
 const BASE64_SUFFIX = '__'
 

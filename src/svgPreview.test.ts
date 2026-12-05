@@ -5,7 +5,7 @@ import {
   findSvgPreviewAtOffset,
   svgToDataUri,
   type SvgPreviewOptions
-} from './svgPreview'
+} from './svgPreview.ts'
 
 const previewOptions: SvgPreviewOptions = {
   contrastColor: '#000000',

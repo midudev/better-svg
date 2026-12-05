@@ -2,7 +2,7 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert'
 import { readFileSync } from 'node:fs'
 import { JSDOM } from 'jsdom'
-import { normalizeHexColor, renderWebviewHtml } from './webviewHtml'
+import { normalizeHexColor, renderWebviewHtml } from './webviewHtml.ts'
 
 const readWebviewFile = (name: string) =>
   readFileSync(new URL(`./webview/${name}`, import.meta.url), 'utf8')

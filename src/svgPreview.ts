@@ -18,8 +18,8 @@ import {
   convertJsxToPreviewSvg,
   stripTemplatePlaceholders,
   type OptimizationOptions
-} from './svgTransform'
-import { findElements, replaceElements } from './svgElements'
+} from './svgTransform.ts'
+import { findElements, replaceElements } from './svgElements.ts'
 import {
   addRootSvgAttributes,
   ensureMinimumSize,
@@ -27,7 +27,7 @@ import {
   getRootSvgTag,
   propagateRootStroke,
   removeAttribute
-} from './utils'
+} from './utils.ts'
 
 export type SvgPreviewKind = 'svg' | 'symbol' | 'use'
 

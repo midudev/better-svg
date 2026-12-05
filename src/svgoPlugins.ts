@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { findElements } from './svgElements'
+import { findElements } from './svgElements.ts'
 
 /**
  * User-configurable SVGO options, resolved from the `betterSvg.*` settings.

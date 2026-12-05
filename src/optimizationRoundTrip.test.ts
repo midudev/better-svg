@@ -1,11 +1,11 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert'
 import { optimize } from 'svgo'
-import { getSvgoPlugins } from './svgoPlugins'
+import { getSvgoPlugins } from './svgoPlugins.ts'
 import {
   finalizeAfterOptimization,
   prepareForOptimization
-} from './svgTransform'
+} from './svgTransform.ts'
 
 const plugins = getSvgoPlugins({
   removeClasses: false,

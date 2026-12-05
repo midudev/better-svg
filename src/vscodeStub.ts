@@ -2,6 +2,29 @@
  * Minimal in-memory version of the `vscode` API for the unit tests.
  * Positions are plain offsets.
  */
+
+// The tests resolve the `vscode` module to this file: useVscodeStub() points
+// its exports, which are live bindings, to the API of each test.
+export let Uri: any, Range: any, MarkdownString: any, Hover: any
+export let WorkspaceEdit: any, TabInputTextDiff: any, ColorThemeKind: any
+export let window: any, languages: any, commands: any, workspace: any
+
+export function useVscodeStub(api: any) {
+  ;({
+    Uri,
+    Range,
+    MarkdownString,
+    Hover,
+    WorkspaceEdit,
+    TabInputTextDiff,
+    ColorThemeKind,
+    window,
+    languages,
+    commands,
+    workspace
+  } = api)
+}
+
 export function createVscodeStub() {
   const listeners = new Map<string, Set<(event: any) => unknown>>()
   const commands = new Map<string, (...args: any[]) => unknown>()
@@ -23,10 +46,12 @@ export function createVscodeStub() {
     Promise.all([...(listeners.get(name) ?? [])].map((fn) => fn(value)))
 
   class Uri {
-    constructor(
-      readonly path: string,
-      readonly scheme = 'file'
-    ) {}
+    readonly path: string
+    readonly scheme: string
+    constructor(path: string, scheme = 'file') {
+      this.path = path
+      this.scheme = scheme
+    }
     static parse = (value: string) => {
       const [, scheme = 'file', path = value] =
         value.match(/^([\w-]+):\/\/(.*)$/) ?? []
@@ -37,14 +62,16 @@ export function createVscodeStub() {
     toString = () => `${this.scheme}://${this.path}`
     // The tests read the sources of the webview instead of dist
     get fsPath() {
-      return `${__dirname}${this.path.replace('/extension/dist', '')}`
+      return `${import.meta.dirname}${this.path.replace('/extension/dist', '')}`
     }
   }
   class Range {
-    constructor(
-      readonly start: number,
-      readonly end: number
-    ) {}
+    readonly start: number
+    readonly end: number
+    constructor(start: number, end: number) {
+      this.start = start
+      this.end = end
+    }
   }
   class MarkdownString {
     value = ''
@@ -52,7 +79,10 @@ export function createVscodeStub() {
     appendMarkdown = (text: string) => (this.value += text)
   }
   class Hover {
-    constructor(readonly contents: MarkdownString) {}
+    readonly contents: MarkdownString
+    constructor(contents: MarkdownString) {
+      this.contents = contents
+    }
   }
   class WorkspaceEdit {
     edits: [Uri, Range, string][] = []

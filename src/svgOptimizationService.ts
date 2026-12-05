@@ -1,12 +1,12 @@
 import * as vscode from 'vscode'
-import { isJsxLanguage } from './consts'
+import { isJsxLanguage } from './consts.ts'
 import {
   finalizeAfterOptimization,
   matchAttributeQuoteStyle,
   prepareForOptimization
-} from './svgTransform'
-import { calculateSavings, formatBytes } from './utils'
-import { getSvgoPlugins, type SvgoOptions } from './svgoPlugins'
+} from './svgTransform.ts'
+import { calculateSavings, formatBytes } from './utils.ts'
+import { getSvgoPlugins, type SvgoOptions } from './svgoPlugins.ts'
 
 /**
  * Read the SVGO options from the user's configuration, allowing callers to

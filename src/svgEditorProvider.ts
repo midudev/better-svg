@@ -16,9 +16,9 @@
 
 import * as vscode from 'vscode'
 import * as fs from 'fs'
-import { optimizeSvgDocument } from './svgOptimizationService'
-import { isSvgFile } from './utils'
-import { renderWebviewHtml } from './webviewHtml'
+import { optimizeSvgDocument } from './svgOptimizationService.ts'
+import { isSvgFile } from './utils.ts'
+import { renderWebviewHtml } from './webviewHtml.ts'
 
 export class SvgPreviewProvider implements vscode.WebviewViewProvider {
   public static readonly viewType = 'betterSvg.preview'

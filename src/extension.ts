@@ -15,14 +15,14 @@
  */
 
 import * as vscode from 'vscode'
-import { SvgPreviewProvider } from './svgEditorProvider'
-import { SvgGutterPreview, SvgHoverProvider } from './svgGutterPreview'
-import { SUPPORTED_LANGUAGES } from './consts'
+import { SvgPreviewProvider } from './svgEditorProvider.ts'
+import { SvgGutterPreview, SvgHoverProvider } from './svgGutterPreview.ts'
+import { SUPPORTED_LANGUAGES } from './consts.ts'
 import {
   optimizeSvgDocument,
   optimizeSvgInline
-} from './svgOptimizationService'
-import { debounce, isSvgFile } from './utils'
+} from './svgOptimizationService.ts'
+import { debounce, isSvgFile } from './utils.ts'
 
 export function activate(context: vscode.ExtensionContext) {
   const previewProvider = new SvgPreviewProvider(context.extensionUri)

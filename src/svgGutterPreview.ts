@@ -20,9 +20,9 @@ import {
   findSvgPreviewAtOffset,
   svgToDataUri,
   type SvgPreviewOptions
-} from './svgPreview'
-import { isJsxLanguage, isSupportedLanguage } from './consts'
-import { formatBytes } from './utils'
+} from './svgPreview.ts'
+import { isJsxLanguage, isSupportedLanguage } from './consts.ts'
+import { formatBytes } from './utils.ts'
 
 // VS Code truncates longer hovers, which would print the raw data URI.
 const MAX_HOVER_IMAGE_LENGTH = 90_000

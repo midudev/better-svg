@@ -9,7 +9,7 @@ import {
   matchAttributeQuoteStyle,
   jsxToSvgAttributeMap,
   svgToJsxAttributeMap
-} from './svgTransform'
+} from './svgTransform.ts'
 
 describe('isJsxSvg', () => {
   it('should detect JSX expression values like {2}', () => {
