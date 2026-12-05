@@ -1,11 +1,11 @@
 import * as vscode from 'vscode'
-import { optimize } from 'svgo/browser'
+import { isJsxLanguage } from './consts'
 import {
   finalizeAfterOptimization,
   matchAttributeQuoteStyle,
   prepareForOptimization
 } from './svgTransform'
-import { calculateSavings, formatBytes, formatKilobytes } from './utils'
+import { calculateSavings, formatBytes } from './utils'
 import { getSvgoPlugins, type SvgoOptions } from './svgoPlugins'
 
 /**
@@ -40,8 +40,7 @@ export async function optimizeSvgDocument(document: vscode.TextDocument) {
       document.positionAt(0),
       document.positionAt(document.getText().length)
     ),
-    (source) => runSvgo(source, getSvgoOptions()),
-    formatKilobytes
+    (source) => runSvgo(source, getSvgoOptions())
   )
 }
 
@@ -54,32 +53,30 @@ export async function optimizeSvgInline(
   const svgoOptions = getSvgoOptions({ removeClasses: false })
   const options = {
     keepComments: !svgoOptions.removeComments,
-    useCamelCase: ['javascriptreact', 'typescriptreact'].includes(
-      document.languageId
-    )
+    useCamelCase: isJsxLanguage(document.languageId)
   }
 
-  await replaceWithOptimized(
-    document,
-    range,
-    (source) => {
-      // Prepare SVG for optimization (convert JSX to valid SVG if needed)
-      const { preparedSvg, wasJsx } = prepareForOptimization(source, options)
+  await replaceWithOptimized(document, range, async (source) => {
+    // Prepare SVG for optimization (convert JSX to valid SVG if needed)
+    const { preparedSvg, wasJsx } = prepareForOptimization(source, options)
 
-      const optimized = runSvgo(preparedSvg, svgoOptions)
+    const optimized = await runSvgo(preparedSvg, svgoOptions)
 
-      // Preserve the author's quote style so optimizing an SVG embedded in a
-      // double-quoted string literal doesn't break the surrounding string.
-      return matchAttributeQuoteStyle(
-        finalizeAfterOptimization(optimized, wasJsx, options),
-        source
-      )
-    },
-    formatBytes
-  )
+    // Preserve the author's quote style so optimizing an SVG embedded in a
+    // double-quoted string literal doesn't break the surrounding string.
+    return matchAttributeQuoteStyle(
+      finalizeAfterOptimization(optimized, wasJsx, options),
+      source
+    )
+  })
 }
 
-function runSvgo(source: string, options: SvgoOptions): string {
+/**
+ * SVGO is most of the size of the extension: it is only loaded the first time
+ * something is optimized, so it doesn't slow down every activation.
+ */
+async function runSvgo(source: string, options: SvgoOptions): Promise<string> {
+  const { optimize } = await import('svgo/browser')
   return optimize(source, {
     multipass: options.multipass,
     floatPrecision: options.floatPrecision,
@@ -90,12 +87,11 @@ function runSvgo(source: string, options: SvgoOptions): string {
 async function replaceWithOptimized(
   document: vscode.TextDocument,
   range: vscode.Range,
-  optimizeSource: (source: string) => string,
-  formatSize: (bytes: number) => string
+  optimizeSource: (source: string) => Promise<string>
 ) {
   try {
     const source = document.getText(range)
-    const optimized = optimizeSource(source)
+    const optimized = await optimizeSource(source)
 
     const edit = new vscode.WorkspaceEdit()
     edit.replace(document.uri, range, optimized)
@@ -108,7 +104,7 @@ async function replaceWithOptimized(
       optimized
     )
     vscode.window.showInformationMessage(
-      `SVG optimized. Reduced from ${formatSize(originalSize)} to ${formatSize(optimizedSize)} (${savingPercent}% saved)`
+      `SVG optimized. Reduced from ${formatBytes(originalSize)} to ${formatBytes(optimizedSize)} (${savingPercent}% saved)`
     )
   } catch (error) {
     vscode.window.showErrorMessage(`Failed to optimize SVG: ${error}`)

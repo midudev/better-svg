@@ -14,6 +14,14 @@
  * limitations under the License.
  */
 
+const JSX_LANGUAGES = new Set(['javascriptreact', 'typescriptreact'])
+
+/** JSX uses camelCase attributes, like `strokeWidth`, and `className` */
+export function isJsxLanguage(languageId: string): boolean {
+  return JSX_LANGUAGES.has(languageId)
+}
+
+/** Languages with gutter icons and hovers (and that activate the extension) */
 export const SUPPORTED_LANGUAGES = [
   'astro',
   'blade',
@@ -32,3 +40,9 @@ export const SUPPORTED_LANGUAGES = [
   'xml',
   'liquid'
 ]
+
+const SUPPORTED_LANGUAGE_IDS = new Set(SUPPORTED_LANGUAGES)
+
+export function isSupportedLanguage(languageId: string): boolean {
+  return SUPPORTED_LANGUAGE_IDS.has(languageId)
+}

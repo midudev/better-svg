@@ -71,6 +71,7 @@
     "static/icon.png",
     "dist/webview",
     "dist/extension.js",
+    "dist/svgo.js",
     "package.json",
     "README.md",
     "LICENSE"
