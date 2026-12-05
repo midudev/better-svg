@@ -2,7 +2,7 @@
 
 All notable changes to the "Better SVG" extension will be documented in this file.
 
-## [Unreleased]
+## [0.5.2] - 2026-12-05
 
 ### Security
 
