@@ -233,25 +233,21 @@
     "check-types": "tsc --noEmit",
     "copy-webview": "mkdir -p dist/webview && cp src/webview/index.html src/webview/styles.css src/webview/main.js dist/webview/",
     "test": "node --test src/*.test.ts",
-    "lint": "eslint src",
+    "lint": "oxlint",
     "debug-svg": "node src/debug_svgo.ts",
-    "format": "prettier --write .",
-    "format:check": "prettier --check ."
+    "format": "oxfmt",
+    "format:check": "oxfmt --check"
   },
   "devDependencies": {
-    "@eslint/js": "10.0.1",
     "@types/jsdom": "30.0.0",
     "@types/node": "^26.6.11",
     "@types/vscode": "^1.85.0",
     "esbuild": "0.28.2",
-    "eslint": "10.16.0",
-    "eslint-config-prettier": "10.1.9",
-    "globals": "17.15.0",
     "jsdom": "31.0.1",
     "npm-run-all": "4.1.5",
-    "prettier": "3.10.2",
-    "typescript": "6.0.3",
-    "typescript-eslint": "8.74.0"
+    "oxfmt": "0.81.0",
+    "oxlint": "1.96.0",
+    "typescript": "6.0.3"
   },
   "dependencies": {
     "svgo": "4.1.0"

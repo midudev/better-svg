@@ -1,0 +1,25 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["eslint", "typescript", "unicorn", "oxc"],
+  "categories": {
+    "correctness": "error"
+  },
+  "env": {
+    "builtin": true,
+    "es2022": true,
+    "node": true
+  },
+  "rules": {
+    "no-unused-vars": ["error", { "argsIgnorePattern": "^_" }]
+  },
+  "overrides": [
+    {
+      // A classic script of the webview, not a module
+      "files": ["src/webview/**/*.js"],
+      "env": { "node": false, "browser": true },
+      "globals": { "acquireVsCodeApi": "readonly" },
+      "rules": { "no-undef": "error" }
+    }
+  ],
+  "ignorePatterns": ["examples", "src/webview/*", "!src/webview/main.js"]
+}

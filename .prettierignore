@@ -1,6 +1,0 @@
-node_modules
-dist
-.vscode-test
-*.vsix
-pnpm-lock.yaml
-README.md

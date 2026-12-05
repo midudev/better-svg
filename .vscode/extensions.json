@@ -1,6 +1,3 @@
 {
-  "recommendations": [
-    "connor4312.esbuild-problem-matchers",
-    "dbaeumer.vscode-eslint"
-  ]
+  "recommendations": ["connor4312.esbuild-problem-matchers", "oxc.oxc-vscode"]
 }

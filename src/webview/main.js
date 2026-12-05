@@ -95,7 +95,8 @@ const vscode = acquireVsCodeApi()
         continue
       }
 
-      for (const { name, value } of [...element.attributes]) {
+      // A copy: removing attributes changes the live list
+      for (const { name, value } of Array.from(element.attributes)) {
         const isExternalLink =
           /^(xlink:)?href$/i.test(name) && !/^\s*(#|data:image\/)/i.test(value)
         if (/^on/i.test(name) || isExternalLink) {

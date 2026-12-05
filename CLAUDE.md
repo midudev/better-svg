@@ -12,7 +12,9 @@ webview is in `src/webview/`.
   extension and only erasable syntax is allowed (`tsc` enforces both).
   `src/package.json` makes `src/` ESM; `extension.test.ts` resolves the
   `vscode` module to `vscodeStub.ts` with `registerHooks`.
-- `pnpm check` / `pnpm lint` / `pnpm format:check` — quality gates.
+- `pnpm check` / `pnpm lint` / `pnpm format:check` — quality gates: `tsc`,
+  oxlint (`.oxlintrc.json`) and oxfmt (`.oxfmtrc.json`, which formats like
+  Prettier).
 - `pnpm install:local` — build the `.vsix` and (re)install + reload local
   editors. Restrict with `EDITORS="code" pnpm install:local`.
 
