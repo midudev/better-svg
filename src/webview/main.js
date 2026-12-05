@@ -23,22 +23,35 @@ const vscode = acquireVsCodeApi()
   const colorPicker = $('#colorPicker')
   const colorPickerWrapper = $('#colorPickerWrapper')
   const colorSwatch = $('#colorSwatch')
-  const toggleDarkBg = $('#toggleDarkBg')
   const toggleDarkBgWrapper = $('#toggleDarkBgWrapper')
   const centerIconWrapper = $('#centerIconWrapper')
   const optimizeWrapper = $('#optimizeWrapper')
   const zoomLevel = $('#zoomLevel')
   const svgSize = $('#svgSize')
   const previewFillRatio = 0.8
+  const minScale = 0.1
+  const maxScale = 10
 
-  // Get default color from the color picker value (set by template)
-  let currentColor = colorPicker.value
-  let isDarkBackground = false
+  // The webview is discarded while it is hidden: its state survives in here.
+  // The default color comes from the color picker (set by the template).
+  const defaultColor = colorPicker.value
+  const savedState = vscode.getState()
+  const state = {
+    uri: null,
+    color: defaultColor,
+    isDarkBackground: false,
+    scale: 1,
+    translateX: 0,
+    translateY: 0,
+    ...savedState,
+    defaultColor
+  }
+  // A new betterSvg.defaultColor replaces the color picked before it
+  if (savedState?.defaultColor !== defaultColor) {
+    state.color = defaultColor
+  }
+  const saveState = () => vscode.setState(state)
 
-  // Zoom and pan state
-  let scale = 1
-  let translateX = 0
-  let translateY = 0
   let isPanning = false
   let wasPanning = false
   let panStartX = 0
@@ -53,10 +66,6 @@ const vscode = acquireVsCodeApi()
     svg { max-width: none; max-height: none; display: block; }
     svg:not([fill]) { fill: currentColor; }
   `
-
-  // Initialize color
-  colorSwatch.style.backgroundColor = currentColor
-  svgWrapper.style.color = currentColor
 
   // The color picker only has an effect on elements painted with `currentColor`.
   // Disable it when the current SVG doesn't use currentColor anywhere.
@@ -212,25 +221,61 @@ const vscode = acquireVsCodeApi()
     })
   }
 
-  const updatePreview = (content) => {
+  const renderSvg = (content) => {
     svgRoot.replaceChildren(svgStyles, parseSvg(content))
     const bytes = new TextEncoder().encode(content).length
     svgSize.textContent = content ? `(${(bytes / 1024).toFixed(1)} KB)` : ''
     updateColorPickerAvailability(content)
     scheduleSvgFit()
-    resetZoom()
+  }
+
+  // Editing an SVG keeps its zoom: it is only reset for another SVG
+  const showSvg = (uri, content) => {
+    renderSvg(content)
+    if (uri !== state.uri) {
+      state.uri = uri
+      resetZoom()
+    }
+  }
+
+  const setAltPressed = (pressed) => {
+    isAltPressed = pressed
+    preview.classList.toggle('zoom-out-cursor', pressed)
   }
 
   const updateTransform = () => {
+    const { scale, translateX, translateY } = state
     svgWrapper.style.transform = `translate(${translateX}px, ${translateY}px) scale(${scale})`
     zoomLevel.textContent = `(${Math.round(scale * 100)}%)`
+    // Panning saves once it ends, not on every mouse move
+    if (!isPanning) saveState()
+  }
+
+  const zoomBy = (delta) => {
+    state.scale = Math.min(maxScale, Math.max(minScale, state.scale + delta))
+    updateTransform()
   }
 
   const resetZoom = () => {
-    scale = 1
-    translateX = 0
-    translateY = 0
+    state.scale = 1
+    state.translateX = 0
+    state.translateY = 0
     updateTransform()
+  }
+
+  const setColor = (color) => {
+    state.color = color
+    colorPicker.value = color
+    colorSwatch.style.backgroundColor = color
+    svgWrapper.style.color = color
+    saveState()
+  }
+
+  const setDarkBackground = (isDarkBackground) => {
+    state.isDarkBackground = isDarkBackground
+    preview.classList.toggle('dark-background', isDarkBackground)
+    toggleDarkBgWrapper.setAttribute('aria-pressed', String(isDarkBackground))
+    saveState()
   }
 
   colorPickerWrapper.addEventListener('click', () => {
@@ -240,41 +285,15 @@ const vscode = acquireVsCodeApi()
     colorPicker.click()
   })
 
-  colorPicker.addEventListener('input', (e) => {
-    currentColor = e.target.value
-    colorSwatch.style.backgroundColor = currentColor
-    svgWrapper.style.color = currentColor
-  })
+  colorPicker.addEventListener('input', (e) => setColor(e.target.value))
 
   // Toggle dark background
-  toggleDarkBgWrapper.addEventListener('click', () => {
-    isDarkBackground = !isDarkBackground
-
-    if (isDarkBackground) {
-      preview.classList.add('dark-background')
-      toggleDarkBg.innerHTML =
-        '<path stroke="none" d="M0 0h24v24H0z" fill="none"/><path d="M17 3.34a10 10 0 1 1 -15 8.66l.005 -.324a10 10 0 0 1 14.995 -8.336m-9 1.732a8 8 0 0 0 4.001 14.928l-.001 -16a8 8 0 0 0 -4 1.072" />'
-      toggleDarkBg.setAttribute('fill', 'currentColor')
-      toggleDarkBg.removeAttribute('stroke')
-      toggleDarkBg.removeAttribute('stroke-width')
-      toggleDarkBg.removeAttribute('stroke-linecap')
-      toggleDarkBg.removeAttribute('stroke-linejoin')
-    } else {
-      preview.classList.remove('dark-background')
-      toggleDarkBg.innerHTML =
-        '<path stroke="none" d="M0 0h24v24H0z" fill="none"/><path d="M12 12m-9 0a9 9 0 1 0 18 0a9 9 0 1 0 -18 0" /><path d="M12 17a5 5 0 0 0 0 -10v10" />'
-      toggleDarkBg.setAttribute('fill', 'none')
-      toggleDarkBg.setAttribute('stroke', 'currentColor')
-      toggleDarkBg.setAttribute('stroke-width', '1.5')
-      toggleDarkBg.setAttribute('stroke-linecap', 'round')
-      toggleDarkBg.setAttribute('stroke-linejoin', 'round')
-    }
-  })
+  toggleDarkBgWrapper.addEventListener('click', () =>
+    setDarkBackground(!state.isDarkBackground)
+  )
 
   // Center icon functionality
-  centerIconWrapper.addEventListener('click', () => {
-    resetZoom()
-  })
+  centerIconWrapper.addEventListener('click', resetZoom)
 
   // Optimize functionality
   optimizeWrapper.addEventListener('click', () => {
@@ -292,15 +311,8 @@ const vscode = acquireVsCodeApi()
       e.target === svgWrapper ||
       e.target.closest('svg')
     ) {
-      // Check both the stored state and the event's altKey
-      if (isAltPressed || e.altKey) {
-        // Zoom out
-        scale = Math.max(0.1, scale - 0.2)
-      } else {
-        // Zoom in
-        scale = Math.min(10, scale + 0.5)
-      }
-      updateTransform()
+      // Check both the stored state and the event's altKey: Alt zooms out
+      zoomBy(isAltPressed || e.altKey ? -0.2 : 0.5)
     }
   })
 
@@ -310,25 +322,25 @@ const vscode = acquireVsCodeApi()
       // Check both the stored state and the event's altKey
       if (isAltPressed || e.altKey) {
         e.preventDefault()
-        const delta = e.deltaY > 0 ? -0.1 : 0.1
-        scale = Math.max(0.1, Math.min(10, scale + delta))
-        updateTransform()
+        zoomBy(e.deltaY > 0 ? -0.1 : 0.1)
       }
     },
     { passive: false }
   )
 
   preview.addEventListener('mousedown', (e) => {
+    // Every click starts here: only the one that ends a pan is ignored
+    wasPanning = false
+
     // Only start panning if clicking on the SVG with left button and not on color picker
     if (
       e.button === 0 &&
-      scale > 1 &&
+      state.scale > 1 &&
       !e.target.closest('.preview-header-controls')
     ) {
       isPanning = true
-      wasPanning = false
-      panStartX = e.clientX - translateX
-      panStartY = e.clientY - translateY
+      panStartX = e.clientX - state.translateX
+      panStartY = e.clientY - state.translateY
       preview.classList.add('grabbing')
       e.preventDefault()
     }
@@ -337,18 +349,14 @@ const vscode = acquireVsCodeApi()
   window.addEventListener('mousemove', (e) => {
     if (isPanning) {
       wasPanning = true
-      translateX = e.clientX - panStartX
-      translateY = e.clientY - panStartY
+      state.translateX = e.clientX - panStartX
+      state.translateY = e.clientY - panStartY
       updateTransform()
     }
 
     // Update cursor based on altKey state
-    if (e.altKey && !isAltPressed) {
-      isAltPressed = true
-      preview.classList.add('zoom-out-cursor')
-    } else if (!e.altKey && isAltPressed) {
-      isAltPressed = false
-      preview.classList.remove('zoom-out-cursor')
+    if (e.altKey !== isAltPressed) {
+      setAltPressed(e.altKey)
     }
   })
 
@@ -356,51 +364,42 @@ const vscode = acquireVsCodeApi()
     if (isPanning) {
       isPanning = false
       preview.classList.remove('grabbing')
+      saveState()
     }
   })
 
   // Track Alt key state
+  const isAltKey = (e) => e.key === 'Alt' || e.key === 'Option'
   window.addEventListener('keydown', (e) => {
-    if (e.key === 'Alt' || e.key === 'Option') {
-      isAltPressed = true
-      preview.classList.add('zoom-out-cursor')
-    }
+    if (isAltKey(e)) setAltPressed(true)
   })
-
   window.addEventListener('keyup', (e) => {
-    if (e.key === 'Alt' || e.key === 'Option') {
-      isAltPressed = false
-      preview.classList.remove('zoom-out-cursor')
-    }
+    if (isAltKey(e)) setAltPressed(false)
   })
 
   // Reset Alt state when window loses focus
-  window.addEventListener('blur', () => {
-    isAltPressed = false
-    preview.classList.remove('zoom-out-cursor')
-  })
+  window.addEventListener('blur', () => setAltPressed(false))
 
   if ('ResizeObserver' in window) {
-    const resizeObserver = new ResizeObserver(() => {
-      scheduleSvgFit()
-    })
-    resizeObserver.observe(preview)
+    new ResizeObserver(scheduleSvgFit).observe(preview)
   } else {
-    window.addEventListener('resize', () => {
-      scheduleSvgFit()
-    })
+    window.addEventListener('resize', scheduleSvgFit)
   }
 
   // Listen for updates from extension
   window.addEventListener('message', (event) => {
     const message = event.data
     if (message.type === 'update') {
-      updatePreview(message.content)
+      showSvg(message.uri, message.content)
     } else if (message.type === 'clear') {
-      updatePreview('')
+      showSvg(null, '')
     }
   })
 
-  updatePreview('')
+  // Restore the state of the previous time the webview was shown
+  setColor(state.color)
+  setDarkBackground(state.isDarkBackground)
+  renderSvg('')
+  updateTransform()
   vscode.postMessage({ type: 'ready' })
 })()

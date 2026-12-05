@@ -36,7 +36,7 @@ limitations under the License.
         <div class="preview-header-controls">
           <button
             type="button"
-            class="optimize-wrapper"
+            class="icon-button"
             id="optimizeWrapper"
             title="Optimize SVG"
             aria-label="Optimize SVG"
@@ -49,7 +49,6 @@ limitations under the License.
               stroke-linecap="round"
               stroke-linejoin="round"
               stroke-width="1.5"
-              class="optimize-icon"
               viewBox="0 0 24 24"
             >
               <path stroke="none" d="M0 0h24v24H0z" />
@@ -58,13 +57,14 @@ limitations under the License.
           </button>
           <button
             type="button"
-            class="toggle-dark-bg-wrapper"
+            class="icon-button"
             id="toggleDarkBgWrapper"
             title="Toggle dark background"
             aria-label="Toggle dark background"
+            aria-pressed="false"
           >
             <svg
-              id="toggleDarkBg"
+              class="icon-off"
               width="18"
               height="18"
               fill="none"
@@ -72,17 +72,27 @@ limitations under the License.
               stroke-linecap="round"
               stroke-linejoin="round"
               stroke-width="1.5"
-              class="toggle-dark-bg"
               viewBox="0 0 24 24"
             >
               <path stroke="none" d="M0 0h24v24H0z" />
               <path d="M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0" />
               <path d="M12 17a5 5 0 0 0 0-10z" />
             </svg>
+            <svg
+              class="icon-on"
+              width="18"
+              height="18"
+              fill="currentColor"
+              viewBox="0 0 24 24"
+            >
+              <path
+                d="M17 3.34a10 10 0 1 1 -15 8.66l.005 -.324a10 10 0 0 1 14.995 -8.336m-9 1.732a8 8 0 0 0 4.001 14.928l-.001 -16a8 8 0 0 0 -4 1.072"
+              />
+            </svg>
           </button>
           <button
             type="button"
-            class="center-icon-wrapper"
+            class="icon-button"
             id="centerIconWrapper"
             title="Center SVG"
             aria-label="Center SVG"
@@ -95,7 +105,6 @@ limitations under the License.
               stroke-linecap="round"
               stroke-linejoin="round"
               stroke-width="1.5"
-              class="center-icon"
               viewBox="0 0 24 24"
             >
               <path stroke="none" d="M0 0h24v24H0z" />
@@ -108,7 +117,7 @@ limitations under the License.
           <div class="color-picker">
             <button
               type="button"
-              class="color-picker-wrapper"
+              class="icon-button"
               id="colorPickerWrapper"
               title="Change currentColor value"
               aria-label="Change currentColor value"
@@ -121,7 +130,6 @@ limitations under the License.
                 stroke-linecap="round"
                 stroke-linejoin="round"
                 stroke-width="1.5"
-                class="color-picker-icon"
                 viewBox="0 0 24 24"
               >
                 <path stroke="none" d="M0 0h24v24H0z" />

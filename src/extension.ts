@@ -28,10 +28,31 @@ export function activate(context: vscode.ExtensionContext) {
   const previewProvider = new SvgPreviewProvider(context.extensionUri)
   const gutterPreview = new SvgGutterPreview()
 
-  const updateGutter = () => {
-    const editor = vscode.window.activeTextEditor
-    if (editor) {
-      gutterPreview.updateDecorations(editor)
+  // Every visible editor has gutter icons, not only the active one
+  const updateGutters = (
+    shouldUpdate: (document: vscode.TextDocument) => boolean = () => true
+  ) => {
+    for (const editor of vscode.window.visibleTextEditors) {
+      if (shouldUpdate(editor.document)) {
+        gutterPreview.updateDecorations(editor)
+      }
+    }
+  }
+
+  // Only the documents edited since the last update are converted again
+  const changedDocuments = new Set<vscode.TextDocument>()
+  const updateChangedGutters = debounce(() => {
+    updateGutters((document) => changedDocuments.has(document))
+    changedDocuments.clear()
+  }, 500)
+  const updateGutterSoon = (document: vscode.TextDocument) => {
+    if (
+      vscode.window.visibleTextEditors.some(
+        (editor) => editor.document === document
+      )
+    ) {
+      changedDocuments.add(document)
+      updateChangedGutters()
     }
   }
 
@@ -53,21 +74,16 @@ export function activate(context: vscode.ExtensionContext) {
       return
     }
 
-    setSvgOpen(true)
-
-    const config = vscode.workspace.getConfiguration('betterSvg')
-    if (
-      config.get<boolean>('autoReveal', true) &&
-      document.uri.scheme === 'file' &&
-      previewProvider.isVisible
-    ) {
-      vscode.commands.executeCommand('betterSvg.preview.focus')
-    }
+    // The view only exists once its `when` clause (hasSvgOpen) holds
+    setSvgOpen(true).then(() => {
+      if (shouldRevealPreview(document)) {
+        previewProvider.reveal()
+      }
+    })
 
     previewProvider.updatePreview(document)
   }
 
-  const updateGutterSoon = debounce(updateGutter, 500)
   const updatePreviewContentSoon = debounce(() => {
     const document = vscode.window.activeTextEditor?.document
     if (document && isSvgFile(document.fileName)) {
@@ -78,45 +94,45 @@ export function activate(context: vscode.ExtensionContext) {
   const updatePreviewOnStartup = debounce(updatePreview, 100)
 
   setSvgOpen(false)
-  updateGutter()
+  updateGutters()
   updatePreviewOnStartup()
 
   context.subscriptions.push(
     gutterPreview,
-    updateGutterSoon,
+    updateChangedGutters,
     updatePreviewContentSoon,
     updatePreviewOnStartup,
+    // The webview keeps its state with setState(), so it can be discarded
+    // while it is hidden instead of using retainContextWhenHidden
     vscode.window.registerWebviewViewProvider(
       SvgPreviewProvider.viewType,
-      previewProvider,
-      { webviewOptions: { retainContextWhenHidden: true } }
+      previewProvider
     ),
+    // Any scheme, like the gutter icons: unsaved files, diffs...
     vscode.languages.registerHoverProvider(
-      SUPPORTED_LANGUAGES.map((language) => ({ language, scheme: 'file' })),
+      SUPPORTED_LANGUAGES.map((language) => ({ language })),
       new SvgHoverProvider()
     ),
-    vscode.window.onDidChangeActiveTextEditor(() => {
-      updateGutter()
-      updatePreview()
-    }),
-    vscode.window.onDidChangeActiveColorTheme(updateGutter),
+    vscode.window.onDidChangeActiveTextEditor(updatePreview),
+    // Editors lose their decorations when they are hidden
+    vscode.window.onDidChangeVisibleTextEditors(() => updateGutters()),
+    vscode.window.onDidChangeActiveColorTheme(() => updateGutters()),
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (event.affectsConfiguration('betterSvg.showGutterPreview')) {
-        updateGutter()
+        updateGutters()
+      }
+      if (event.affectsConfiguration('betterSvg.defaultColor')) {
+        previewProvider.refresh()
       }
     }),
     vscode.workspace.onDidChangeTextDocument(({ document }) => {
+      updateGutterSoon(document)
       if (document === vscode.window.activeTextEditor?.document) {
-        updateGutterSoon()
         updatePreviewContentSoon()
       }
     }),
     // Changing the language of a document closes it and opens it again
-    vscode.workspace.onDidOpenTextDocument((document) => {
-      if (document === vscode.window.activeTextEditor?.document) {
-        updateGutterSoon()
-      }
-    }),
+    vscode.workspace.onDidOpenTextDocument(updateGutterSoon),
     vscode.workspace.onDidCloseTextDocument((document) => {
       gutterPreview.clearDecorations(document)
 
@@ -135,6 +151,22 @@ export function activate(context: vscode.ExtensionContext) {
       'betterSvg.optimizeFromHover',
       optimizeFromHover
     )
+  )
+}
+
+/**
+ * Auto reveal is for opening SVG files, not for diffs: reviewing changes from
+ * Source Control shouldn't switch the sidebar to the Explorer.
+ */
+function shouldRevealPreview(document: vscode.TextDocument): boolean {
+  const activeTab = vscode.window.tabGroups.activeTabGroup.activeTab
+  return (
+    vscode.workspace
+      .getConfiguration('betterSvg')
+      .get<boolean>('autoReveal', true) &&
+    document.uri.scheme === 'file' &&
+    document === vscode.window.activeTextEditor?.document &&
+    !(activeTab?.input instanceof vscode.TabInputTextDiff)
   )
 }
 

@@ -92,170 +92,59 @@ button:focus-visible {
   cursor: default;
 }
 
-.toggle-dark-bg-wrapper {
-  display: flex;
-  align-items: center;
-  cursor: pointer;
-  border-radius: 4px;
-  transition: background-color 0.2s;
-  padding: 4px;
-  margin: -4px;
-
-  &:hover {
-    background-color: color-mix(
-      in srgb,
-      var(--vscode-foreground) 10%,
-      transparent
-    );
-  }
-
-  &:active {
-    background-color: color-mix(
-      in srgb,
-      var(--vscode-foreground) 15%,
-      transparent
-    );
-  }
-}
-
-.toggle-dark-bg {
-  width: 18px;
-  height: 18px;
-  color: var(--vscode-foreground);
-  opacity: 0.8;
-  pointer-events: none;
-  transition: opacity 0.2s;
-}
-
-.toggle-dark-bg-wrapper:hover .toggle-dark-bg {
-  opacity: 1;
-}
-
-.center-icon-wrapper {
-  display: flex;
-  align-items: center;
-  cursor: pointer;
-  border-radius: 4px;
-  transition: background-color 0.2s;
-  padding: 4px;
-  margin: -4px;
-
-  &:hover {
-    background-color: color-mix(
-      in srgb,
-      var(--vscode-foreground) 10%,
-      transparent
-    );
-  }
-
-  &:active {
-    background-color: color-mix(
-      in srgb,
-      var(--vscode-foreground) 15%,
-      transparent
-    );
-  }
-}
-
-.center-icon {
-  width: 18px;
-  height: 18px;
-  color: var(--vscode-foreground);
-  opacity: 0.8;
-  pointer-events: none;
-  transition: opacity 0.2s;
-}
-
-.center-icon-wrapper:hover .center-icon {
-  opacity: 1;
-}
-
-.optimize-wrapper {
-  display: flex;
-  align-items: center;
-  cursor: pointer;
-  border-radius: 4px;
-  transition: background-color 0.2s;
-  padding: 4px;
-  margin: -4px;
-
-  &:hover {
-    background-color: color-mix(
-      in srgb,
-      var(--vscode-foreground) 10%,
-      transparent
-    );
-  }
-
-  &:active {
-    background-color: color-mix(
-      in srgb,
-      var(--vscode-foreground) 15%,
-      transparent
-    );
-  }
-}
-
-.optimize-icon {
-  width: 18px;
-  height: 18px;
-  color: var(--vscode-foreground);
-  opacity: 0.8;
-  pointer-events: none;
-  transition: opacity 0.2s;
-}
-
-.optimize-wrapper:hover .optimize-icon {
-  opacity: 1;
-}
-
-.color-picker-icon {
-  width: 18px;
-  height: 18px;
-  color: var(--vscode-foreground);
-  opacity: 0.8;
-  pointer-events: none;
-}
-
-.color-picker {
-  position: relative;
-}
-
-.color-picker-wrapper {
+.icon-button {
   display: flex;
   align-items: center;
   gap: 8px;
   cursor: pointer;
-  padding: 4px;
-  margin: -4px;
   border-radius: 4px;
   transition: background-color 0.2s;
+  padding: 4px;
+  margin: -4px;
+
+  & > svg {
+    width: 18px;
+    height: 18px;
+    color: var(--vscode-foreground);
+    opacity: 0.8;
+    pointer-events: none;
+    transition: opacity 0.2s;
+  }
+
+  &:hover:not(.disabled) {
+    background-color: color-mix(
+      in srgb,
+      var(--vscode-foreground) 10%,
+      transparent
+    );
+
+    & > svg {
+      opacity: 1;
+    }
+  }
+
+  &:active:not(.disabled) {
+    background-color: color-mix(
+      in srgb,
+      var(--vscode-foreground) 15%,
+      transparent
+    );
+  }
+
+  &.disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+
+  /* Toggle buttons show the icon of their current state */
+  &[aria-pressed='true'] > .icon-off,
+  &[aria-pressed='false'] > .icon-on {
+    display: none;
+  }
 }
 
-.color-picker-wrapper:hover {
-  background-color: color-mix(
-    in srgb,
-    var(--vscode-foreground) 10%,
-    transparent
-  );
-}
-
-.color-picker-wrapper:active {
-  background-color: color-mix(
-    in srgb,
-    var(--vscode-foreground) 15%,
-    transparent
-  );
-}
-
-.color-picker-wrapper.disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
-.color-picker-wrapper.disabled:hover,
-.color-picker-wrapper.disabled:active {
-  background-color: transparent;
+.color-picker {
+  position: relative;
 }
 
 .color-picker-swatch {

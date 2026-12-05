@@ -21,6 +21,7 @@ import {
   svgToDataUri,
   type SvgPreviewOptions
 } from './svgPreview'
+import { isJsxLanguage, isSupportedLanguage } from './consts'
 import { formatBytes } from './utils'
 
 // VS Code truncates longer hovers, which would print the raw data URI.
@@ -41,7 +42,7 @@ function getPreviewOptions(
     vscode.window.activeColorTheme.kind === vscode.ColorThemeKind.HighContrast
 
   return {
-    useCamelCase: ['javascriptreact', 'typescriptreact'].includes(languageId),
+    useCamelCase: isJsxLanguage(languageId),
     contrastColor: isDarkTheme ? '#ffffff' : '#000000',
     minSize
   }
@@ -80,7 +81,10 @@ export class SvgHoverProvider implements vscode.HoverProvider {
       `**Size:** ${formatBytes(Buffer.byteLength(source, 'utf8'))}\n\n`
     )
 
-    if (kind === 'svg') {
+    // Read-only documents, like the original side of a diff, can't be edited
+    const canEdit =
+      vscode.workspace.fs.isWritableFileSystem(document.uri.scheme) !== false
+    if (kind === 'svg' && canEdit) {
       const args: HoverCommandArgs = {
         uri: document.uri.toString(),
         start: startIndex,
@@ -153,9 +157,13 @@ export class SvgGutterPreview implements vscode.Disposable {
   }: vscode.TextEditor): Map<string, vscode.Range[]> {
     const ranges = new Map<string, vscode.Range[]>()
 
-    // Check if gutter preview is enabled in settings
+    // Like hovers, only for supported languages. Without ranges, the icons
+    // of a document whose language changed are removed.
     const config = vscode.workspace.getConfiguration('betterSvg')
-    if (!config.get<boolean>('showGutterPreview', true)) {
+    if (
+      !config.get<boolean>('showGutterPreview', true) ||
+      !isSupportedLanguage(document.languageId)
+    ) {
       return ranges
     }
 

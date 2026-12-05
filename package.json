@@ -126,7 +126,7 @@
       "commandPalette": [
         {
           "command": "betterSvg.optimize",
-          "when": "editorTextFocus && resourceExtname == .svg"
+          "when": "editorTextFocus && resourceExtname =~ /^\\.svg$/i"
         },
         {
           "command": "betterSvg.optimizeFromHover",
@@ -136,14 +136,14 @@
       "editor/title": [
         {
           "command": "betterSvg.optimize",
-          "when": "resourceExtname == .svg",
+          "when": "resourceExtname =~ /^\\.svg$/i",
           "group": "navigation"
         }
       ],
       "explorer/context": [
         {
           "command": "betterSvg.optimize",
-          "when": "resourceExtname == .svg",
+          "when": "resourceExtname =~ /^\\.svg$/i",
           "group": "7_modification"
         }
       ]

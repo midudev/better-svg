@@ -15,15 +15,21 @@ const render = (defaultColor = '#ff0000') =>
     defaultColor
   })
 
-function openWebview() {
-  const { window } = new JSDOM(render(), {
+/** `saved` keeps the state of the webview, like VS Code does while it is hidden */
+function openWebview(saved: { state?: unknown } = {}, defaultColor?: string) {
+  const { window } = new JSDOM(render(defaultColor), {
     runScripts: 'outside-only',
     pretendToBeVisual: true
   })
   const messages: unknown[] = []
   Object.assign(window, {
     acquireVsCodeApi: () => ({
-      postMessage: (message: unknown) => messages.push(structuredClone(message))
+      postMessage: (message: unknown) =>
+        messages.push(structuredClone(message)),
+      getState: () => saved.state,
+      setState: (state: unknown) => {
+        saved.state = structuredClone(state)
+      }
     })
   })
   window.eval(readWebviewFile('main.js'))
@@ -35,10 +41,18 @@ function openWebview() {
   }
 
   return {
+    window,
     messages,
     getElement,
     send: (data: unknown) =>
       window.dispatchEvent(new window.MessageEvent('message', { data })),
+    input: (id: string, value: string) => {
+      const input = getElement(id) as InstanceType<
+        typeof window.HTMLInputElement
+      >
+      input.value = value
+      input.dispatchEvent(new window.Event('input'))
+    },
     getSvgHtml: () => getElement('svgWrapper').shadowRoot?.innerHTML ?? '',
     close: () => window.close()
   }
@@ -118,6 +132,104 @@ describe('preview webview', () => {
     assert.ok(webview.getSvgHtml().includes(':host{--c:red}'))
     assert.strictEqual(webview.getElement('svgWrapper').innerHTML, '')
     webview.close()
+  })
+
+  it('toggles the dark background and tells which state it is in', () => {
+    const webview = openWebview()
+    const button = webview.getElement('toggleDarkBgWrapper')
+    const preview = webview.getElement('preview')
+
+    button.click()
+    assert.strictEqual(button.getAttribute('aria-pressed'), 'true')
+    assert.ok(preview.classList.contains('dark-background'))
+
+    button.click()
+    assert.strictEqual(button.getAttribute('aria-pressed'), 'false')
+    assert.ok(!preview.classList.contains('dark-background'))
+    webview.close()
+  })
+
+  it('keeps the zoom while the SVG is edited, and resets it for another SVG', () => {
+    const webview = openWebview()
+    const zoomLevel = webview.getElement('zoomLevel')
+    webview.send({ type: 'update', uri: 'file:///a.svg', content: '<svg/>' })
+
+    webview.getElement('preview').click()
+    assert.strictEqual(zoomLevel.textContent, '(150%)')
+
+    webview.send({
+      type: 'update',
+      uri: 'file:///a.svg',
+      content: '<svg></svg>'
+    })
+    assert.strictEqual(zoomLevel.textContent, '(150%)')
+
+    webview.send({ type: 'update', uri: 'file:///b.svg', content: '<svg/>' })
+    assert.strictEqual(zoomLevel.textContent, '(100%)')
+    webview.close()
+  })
+
+  it('zooms in on click after panning', () => {
+    const webview = openWebview()
+    const preview = webview.getElement('preview')
+    const zoomLevel = webview.getElement('zoomLevel')
+    const mouse = (type: string, target: any, clientX = 0) =>
+      target.dispatchEvent(
+        new webview.window.MouseEvent(type, { bubbles: true, clientX })
+      )
+
+    preview.click()
+    mouse('mousedown', preview)
+    mouse('mousemove', webview.window, 50)
+    mouse('mouseup', webview.window, 50)
+    // The click that ends the pan doesn't zoom
+    preview.click()
+    assert.strictEqual(zoomLevel.textContent, '(150%)')
+
+    webview.getElement('centerIconWrapper').click()
+    mouse('mousedown', preview)
+    mouse('mouseup', webview.window)
+    preview.click()
+    assert.strictEqual(zoomLevel.textContent, '(150%)')
+    webview.close()
+  })
+
+  it('restores its state when it is shown again', () => {
+    const saved = {}
+    const first = openWebview(saved)
+    first.send({ type: 'update', uri: 'file:///a.svg', content: '<svg/>' })
+    first.getElement('preview').click()
+    first.getElement('toggleDarkBgWrapper').click()
+    first.input('colorPicker', '#00ff00')
+    first.close()
+
+    const second = openWebview(saved)
+    second.send({ type: 'update', uri: 'file:///a.svg', content: '<svg/>' })
+    assert.strictEqual(second.getElement('zoomLevel').textContent, '(150%)')
+    assert.strictEqual(
+      second.getElement('toggleDarkBgWrapper').getAttribute('aria-pressed'),
+      'true'
+    )
+    assert.ok(
+      second.getElement('preview').classList.contains('dark-background')
+    )
+    assert.strictEqual(
+      (second.getElement('colorPicker') as HTMLInputElement).value,
+      '#00ff00'
+    )
+    second.close()
+  })
+
+  it('uses a new default color instead of the one picked before it', () => {
+    const saved = {}
+    const first = openWebview(saved)
+    first.input('colorPicker', '#00ff00')
+    first.close()
+
+    const second = openWebview(saved, '#0000ff')
+    const picker = second.getElement('colorPicker') as any
+    assert.strictEqual(picker.value, '#0000ff')
+    second.close()
   })
 
   it('only enables the color picker when the SVG uses currentColor', () => {

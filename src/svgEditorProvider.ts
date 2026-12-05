@@ -30,8 +30,20 @@ export class SvgPreviewProvider implements vscode.WebviewViewProvider {
     this.webviewRoot = vscode.Uri.joinPath(extensionUri, 'dist', 'webview')
   }
 
-  public get isVisible(): boolean {
-    return this.view?.visible ?? false
+  /** Shows the view, without taking the focus from the editor */
+  public async reveal() {
+    if (this.view) {
+      if (!this.view.visible) {
+        this.view.show(true)
+      }
+      return
+    }
+
+    // Until it is shown for the first time, only its focus command opens it
+    await vscode.commands.executeCommand(`${SvgPreviewProvider.viewType}.focus`)
+    await vscode.commands.executeCommand(
+      'workbench.action.focusActiveEditorGroup'
+    )
   }
 
   public resolveWebviewView(webviewView: vscode.WebviewView): void {
@@ -60,17 +72,31 @@ export class SvgPreviewProvider implements vscode.WebviewViewProvider {
     webview.html = this.getHtml(webview)
   }
 
+  /** Renders the view again, to apply a new default color */
+  public refresh() {
+    if (this.view) {
+      this.view.webview.html = this.getHtml(this.view.webview)
+    }
+  }
+
   public updatePreview(document: vscode.TextDocument) {
     this.currentUri = document.uri
-    this.view?.webview.postMessage({
+    // A hidden webview is discarded: it asks for the SVG once it is shown
+    if (!this.view?.visible) {
+      return
+    }
+    this.view.webview.postMessage({
       type: 'update',
+      uri: document.uri.toString(),
       content: document.getText()
     })
   }
 
   public clearPreview() {
     this.currentUri = undefined
-    this.view?.webview.postMessage({ type: 'clear' })
+    if (this.view?.visible) {
+      this.view.webview.postMessage({ type: 'clear' })
+    }
   }
 
   private async handleMessage(message: { type?: string } | undefined) {
