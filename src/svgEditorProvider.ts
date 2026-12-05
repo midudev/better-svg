@@ -17,6 +17,7 @@
 import * as vscode from 'vscode'
 import * as fs from 'fs'
 import { optimizeSvgDocument } from './svgOptimizationService.ts'
+import { getSetting } from './settings.ts'
 import { isSvgFile } from './utils.ts'
 import { renderWebviewHtml } from './webviewHtml.ts'
 
@@ -126,9 +127,7 @@ export class SvgPreviewProvider implements vscode.WebviewViewProvider {
         cspSource: webview.cspSource,
         scriptUri: webview.asWebviewUri(getUri('main.js')).toString(),
         stylesUri: webview.asWebviewUri(getUri('styles.css')).toString(),
-        defaultColor: vscode.workspace
-          .getConfiguration('betterSvg')
-          .get<string>('defaultColor', '#ffffff')
+        defaultColor: getSetting('defaultColor')
       }
     )
   }

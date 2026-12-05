@@ -22,6 +22,7 @@ import {
   optimizeSvgDocument,
   optimizeSvgInline
 } from './svgOptimizationService.ts'
+import { getSetting } from './settings.ts'
 import { debounce, isSvgFile } from './utils.ts'
 
 export function activate(context: vscode.ExtensionContext) {
@@ -60,8 +61,7 @@ export function activate(context: vscode.ExtensionContext) {
     vscode.commands.executeCommand('setContext', 'betterSvg.hasSvgOpen', isOpen)
 
   const collapsePreview = () => {
-    const config = vscode.workspace.getConfiguration('betterSvg')
-    if (config.get<boolean>('autoCollapse', true)) {
+    if (getSetting('autoCollapse')) {
       setSvgOpen(false)
       previewProvider.clearPreview()
     }
@@ -161,9 +161,7 @@ export function activate(context: vscode.ExtensionContext) {
 function shouldRevealPreview(document: vscode.TextDocument): boolean {
   const activeTab = vscode.window.tabGroups.activeTabGroup.activeTab
   return (
-    vscode.workspace
-      .getConfiguration('betterSvg')
-      .get<boolean>('autoReveal', true) &&
+    getSetting('autoReveal') &&
     document.uri.scheme === 'file' &&
     document === vscode.window.activeTextEditor?.document &&
     !(activeTab?.input instanceof vscode.TabInputTextDiff)

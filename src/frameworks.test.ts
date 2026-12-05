@@ -5,7 +5,7 @@ import {
   prepareForOptimization,
   finalizeAfterOptimization
 } from './svgTransform.ts'
-import { SUPPORTED_LANGUAGES } from './consts.ts'
+import { SETTING_DEFAULTS, SUPPORTED_LANGUAGES } from './consts.ts'
 
 describe('Astro Support', () => {
   it('should handle Astro expression syntax (similar to JSX)', () => {
@@ -174,6 +174,24 @@ describe('Blade Support', () => {
 
   it('should register Blade as a supported language', () => {
     assert.ok(SUPPORTED_LANGUAGES.includes('blade'))
+  })
+
+  it('declares the same setting defaults as the code', () => {
+    const { properties } = JSON.parse(
+      readFileSync(new URL('../package.json', import.meta.url), 'utf-8')
+    ).contributes.configuration as {
+      properties: Record<string, { default: unknown }>
+    }
+
+    assert.deepStrictEqual(
+      Object.fromEntries(
+        Object.entries(properties).map(([key, { default: value }]) => [
+          key.replace('betterSvg.', ''),
+          value
+        ])
+      ),
+      SETTING_DEFAULTS
+    )
   })
 
   it('should activate VS Code support for .blade.php files', () => {

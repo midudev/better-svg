@@ -22,6 +22,7 @@ import {
   type SvgPreviewOptions
 } from './svgPreview.ts'
 import { isJsxLanguage, isSupportedLanguage } from './consts.ts'
+import { getSetting } from './settings.ts'
 import { formatBytes } from './utils.ts'
 
 // VS Code truncates longer hovers, which would print the raw data URI.
@@ -53,9 +54,7 @@ export class SvgHoverProvider implements vscode.HoverProvider {
     document: vscode.TextDocument,
     position: vscode.Position
   ): vscode.Hover | null {
-    // Check if hover is enabled in settings
-    const config = vscode.workspace.getConfiguration('betterSvg')
-    if (!config.get<boolean>('enableHover', true)) {
+    if (!getSetting('enableHover')) {
       return null
     }
 
@@ -159,9 +158,8 @@ export class SvgGutterPreview implements vscode.Disposable {
 
     // Like hovers, only for supported languages. Without ranges, the icons
     // of a document whose language changed are removed.
-    const config = vscode.workspace.getConfiguration('betterSvg')
     if (
-      !config.get<boolean>('showGutterPreview', true) ||
+      !getSetting('showGutterPreview') ||
       !isSupportedLanguage(document.languageId)
     ) {
       return ranges

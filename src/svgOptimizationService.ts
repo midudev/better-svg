@@ -1,5 +1,6 @@
 import * as vscode from 'vscode'
 import { isJsxLanguage } from './consts.ts'
+import { getSetting } from './settings.ts'
 import {
   finalizeAfterOptimization,
   matchAttributeQuoteStyle,
@@ -16,19 +17,17 @@ import { getSvgoPlugins, type SvgoOptions } from './svgoPlugins.ts'
 export function getSvgoOptions(
   overrides: Partial<SvgoOptions> = {}
 ): SvgoOptions {
-  const config = vscode.workspace.getConfiguration('betterSvg')
-
   return {
-    removeClasses: config.get<boolean>('removeClasses', true),
-    removeComments: config.get<boolean>('removeComments', true),
-    removeDoctype: config.get<boolean>('removeDoctype', true),
-    cleanupIds: config.get<boolean>('cleanupIds', false),
+    removeClasses: getSetting('removeClasses'),
+    removeComments: getSetting('removeComments'),
+    removeDoctype: getSetting('removeDoctype'),
+    cleanupIds: getSetting('cleanupIds'),
     // Out of range values make SVGO throw
     floatPrecision: Math.min(
-      Math.max(Math.round(config.get<number>('floatPrecision', 3)) || 0, 0),
+      Math.max(Math.round(getSetting('floatPrecision')) || 0, 0),
       10
     ),
-    multipass: config.get<boolean>('multipass', true),
+    multipass: getSetting('multipass'),
     ...overrides
   }
 }

@@ -14,6 +14,23 @@
  * limitations under the License.
  */
 
+/** Defaults of the `betterSvg` settings, which a test compares with package.json */
+export const SETTING_DEFAULTS = {
+  autoReveal: true,
+  autoCollapse: true,
+  defaultColor: '#ffffff',
+  removeClasses: true,
+  removeComments: true,
+  removeDoctype: true,
+  cleanupIds: false,
+  floatPrecision: 3,
+  multipass: true,
+  enableHover: true,
+  showGutterPreview: true
+}
+
+export type Settings = typeof SETTING_DEFAULTS
+
 const JSX_LANGUAGES = new Set(['javascriptreact', 'typescriptreact'])
 
 /** JSX uses camelCase attributes, like `strokeWidth`, and `className` */
