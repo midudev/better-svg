@@ -28,7 +28,7 @@
   "qna": "marketplace",
   "packageManager": "pnpm@9.0.0",
   "engines": {
-    "vscode": "^1.85.0",
+    "vscode": ">=1.85.0",
     "node": ">=18.15.0"
   },
   "activationEvents": [
@@ -240,8 +240,8 @@
   },
   "devDependencies": {
     "@types/jsdom": "30.0.0",
-    "@types/node": "^26.6.11",
-    "@types/vscode": "^1.85.0",
+    "@types/node": "26.6.11",
+    "@types/vscode": "1.85.0",
     "esbuild": "0.28.2",
     "jsdom": "31.0.1",
     "oxfmt": "0.81.0",
