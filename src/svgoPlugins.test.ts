@@ -85,10 +85,57 @@ describe('getSvgoPlugins', () => {
     )
   })
 
+  it('respects the removeComments and removeDoctype settings', () => {
+    const svg =
+      '<!DOCTYPE svg><svg xmlns="http://www.w3.org/2000/svg"><!-- note --><path d="M0 0h9v9z"/></svg>'
+    const run = (enabled: boolean) =>
+      optimizeWith(
+        svg,
+        getSvgoPlugins({
+          ...baseOptions,
+          removeComments: enabled,
+          removeDoctype: enabled
+        })
+      )
+
+    assert.doesNotMatch(run(true), /note|DOCTYPE/)
+    assert.match(run(false), /DOCTYPE[\s\S]*note/)
+  })
+
   it('keeps the class attributes when removeClasses is disabled', () => {
     const plugins = getSvgoPlugins({ ...baseOptions, removeClasses: false })
     const result = optimizeWith(fixture, plugins)
 
     assert.ok(result.includes('class='))
   })
+
+  // SVGO turns shapes into <path>, so rules for an element name would start
+  // (or stop) matching them and change how the SVG looks.
+  for (const removeClasses of [true, false]) {
+    const optimizeSvg = (svg: string) =>
+      optimizeWith(svg, getSvgoPlugins({ ...baseOptions, removeClasses }, svg))
+
+    it(`does not apply the styles of other elements (removeClasses: ${removeClasses})`, () => {
+      const result = optimizeSvg(
+        '<svg xmlns="http://www.w3.org/2000/svg"><style>path{fill:red}</style><rect width="9" height="5" fill="#00f"/></svg>'
+      )
+      assert.ok(result.includes('<rect'))
+      assert.ok(!result.includes('style="fill:red"'))
+    })
+
+    it(`does not lose the styles of shapes (removeClasses: ${removeClasses})`, () => {
+      const result = optimizeSvg(
+        '<svg xmlns="http://www.w3.org/2000/svg"><style>rect{fill:red}</style><rect width="9" height="5"/><rect y="9" width="9" height="5"/></svg>'
+      )
+      assert.strictEqual(countOccurrences(result, '<rect'), 2)
+      assert.ok(/fill:red/.test(result))
+    })
+
+    it(`still converts shapes when styles only use classes (removeClasses: ${removeClasses})`, () => {
+      const result = optimizeSvg(
+        '<svg xmlns="http://www.w3.org/2000/svg"><style>.rect-a{fill:red}</style><rect class="rect-a" width="9" height="5"/></svg>'
+      )
+      assert.ok(result.includes('<path'))
+    })
+  }
 })

@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+import { findElements } from './svgElements'
+
 /**
  * User-configurable SVGO options, resolved from the `betterSvg.*` settings.
  *
@@ -29,7 +31,17 @@ export interface SvgoOptions {
   multipass: boolean
 }
 
-export function getSvgoPlugins(options: SvgoOptions): any[] {
+const SHAPE_SELECTOR_REGEX =
+  /(?<![\w.#-])(?:path|rect|line|polyline|polygon|circle|ellipse)(?![\w-])/i
+
+/** Whether a `<style>` selects shapes by element name, like `path { ... }` */
+function stylesShapesByName(source: string): boolean {
+  return findElements(source, 'style').some(({ start, end }) =>
+    SHAPE_SELECTOR_REGEX.test(source.slice(start, end))
+  )
+}
+
+export function getSvgoPlugins(options: SvgoOptions, source = ''): any[] {
   const { removeClasses, removeComments, removeDoctype, cleanupIds } = options
 
   const plugins: any[] = [
@@ -39,37 +51,30 @@ export function getSvgoPlugins(options: SvgoOptions): any[] {
         overrides: {
           // Minify/remove unused IDs only when the user opts in (risky for sprites/refs)
           cleanupIds: cleanupIds ? {} : false,
+          // Both are part of the preset, so they have to be disabled here
+          removeComments: removeComments ? {} : false,
+          removeDoctype: removeDoctype ? {} : false,
           // Disable removing unknown attributes (like onClick, data-*) when preserving classes (inline mode)
           removeUnknownsAndDefaults: removeClasses,
+          // Changing the name of an element changes which of those rules match it
+          ...(stylesShapesByName(source)
+            ? { convertShapeToPath: false, convertEllipseToCircle: false }
+            : {}),
           // When we are about to strip the class attributes, inline every
           // class-based <style> rule first. Otherwise removing the classes
           // (and the <style> block) wipes out the fill/stroke of any element
           // styled through a shared class, leaving it black/invisible.
           // onlyMatchedOnce: false lets a rule shared by several elements be
           // inlined on all of them.
-          ...(removeClasses
-            ? { inlineStyles: { onlyMatchedOnce: false } }
-            : {})
+          ...(removeClasses ? { inlineStyles: { onlyMatchedOnce: false } } : {})
         }
       }
     }
   ]
 
-  if (removeDoctype) {
-    plugins.push('removeDoctype')
+  if (removeClasses) {
+    plugins.push({ name: 'removeAttrs', params: { attrs: ['class'] } })
   }
-
-  if (removeComments) {
-    plugins.push('removeComments')
-  }
-
-  plugins.push({
-    name: 'removeAttrs',
-    params: {
-      // Remove attributes that are not useful in most cases
-      attrs: ['xmlns:xlink', 'xml:space', ...(removeClasses ? ['class'] : [])]
-    }
-  })
 
   return plugins
 }

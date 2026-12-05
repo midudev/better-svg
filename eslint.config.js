@@ -5,14 +5,26 @@ const tseslint = require('typescript-eslint')
 
 module.exports = tseslint.config(
   {
-    ignores: ['dist/**', 'node_modules/**', 'src/webview/**']
+    ignores: [
+      'dist/**',
+      'node_modules/**',
+      'src/webview/*',
+      '!src/webview/main.js'
+    ]
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
     files: ['src/**/*.{js,ts}'],
+    ignores: ['src/webview/**'],
     languageOptions: {
       globals: globals.node
+    }
+  },
+  {
+    files: ['src/webview/**/*.js'],
+    languageOptions: {
+      globals: { ...globals.browser, acquireVsCodeApi: 'readonly' }
     }
   },
   {

@@ -14,12 +14,20 @@
  * limitations under the License.
  */
 
+import { replaceElements } from './svgElements'
+
 const BASE64_PREFIX = '__JSX_BASE64__'
 const BASE64_SUFFIX = '__'
 const BLADE_BASE64_PREFIX = '__BLADE_BASE64__'
 const BLADE_BASE64_SUFFIX = '__'
 const TEMPLATE_BASE64_PREFIX = '__TPL_BASE64__'
 const TEMPLATE_BASE64_SUFFIX = '__'
+const RAW_BASE64_PREFIX = '__RAW_BASE64__'
+const RAW_BASE64_SUFFIX = '__'
+const JSX_TOKEN_REGEX =
+  /=(["'])__JSX_BASE64__([A-Za-z0-9+/=]*)__\1|__JSX_BASE64__([A-Za-z0-9+/=]*)__/g
+// Real Blade directives are short; the limit keeps unclosed ones cheap to scan.
+const MAX_BLADE_ARGUMENTS_LENGTH = 2000
 const TEMPLATE_TOKEN_REGEX = /__TPL_BASE64__[A-Za-z0-9+/=]*__/g
 
 function encodeJsx(content: string): string {
@@ -32,6 +40,46 @@ function decodeJsx(content: string): string | null {
     return Buffer.from(b64, 'base64').toString('utf-8')
   }
   return null
+}
+
+function encodeRaw(content: string): string {
+  return (
+    RAW_BASE64_PREFIX +
+    Buffer.from(content).toString('base64') +
+    RAW_BASE64_SUFFIX
+  )
+}
+
+function decodeRaw(content: string): string | null {
+  if (
+    content.startsWith(RAW_BASE64_PREFIX) &&
+    content.endsWith(RAW_BASE64_SUFFIX)
+  ) {
+    const b64 = content.slice(
+      RAW_BASE64_PREFIX.length,
+      -RAW_BASE64_SUFFIX.length
+    )
+    return Buffer.from(b64, 'base64').toString('utf-8')
+  }
+  return null
+}
+
+/**
+ * Restores every encoded JSX expression, including the ones nested in others:
+ * `{show && <path d={d} />}`.
+ */
+function restoreJsxExpressions(content: string): string {
+  return content.replace(
+    JSX_TOKEN_REGEX,
+    (_match, _quote, attributeValue, textValue) => {
+      const decoded = Buffer.from(
+        attributeValue ?? textValue,
+        'base64'
+      ).toString('utf-8')
+      const expression = `{${restoreJsxExpressions(decoded)}}`
+      return attributeValue === undefined ? expression : `=${expression}`
+    }
+  )
 }
 
 function encodeTemplate(content: string): string {
@@ -85,6 +133,8 @@ export interface OptimizationOptions {
    * Typically true for React/JSX, false for Astro/Vue/SVG.
    */
   useCamelCase?: boolean
+  /** Keep the JSX comments between elements instead of removing them */
+  keepComments?: boolean
 }
 
 /**
@@ -143,6 +193,22 @@ export const jsxToSvgAttributeMap: Record<string, string> = {
 export const svgToJsxAttributeMap: Record<string, string> = Object.fromEntries(
   Object.entries(jsxToSvgAttributeMap).map(([jsx, svg]) => [svg, jsx])
 )
+
+const jsxToSvgNames = new Map([
+  ...Object.entries(jsxToSvgAttributeMap),
+  ['className', 'class']
+] as [string, string][])
+const svgToJsxNames = new Map([
+  ...Object.entries(svgToJsxAttributeMap),
+  ['class', 'className']
+] as [string, string][])
+
+function renameAttributes(content: string, names: Map<string, string>): string {
+  return content.replace(
+    /(?<![\w:.-])([a-zA-Z][\w:-]*)=/g,
+    (_match, name) => `${names.get(name) ?? name}=`
+  )
+}
 
 const BLADE_DIRECTIVE_NAMES = new Set([
   'aware',
@@ -244,59 +310,73 @@ function isLikelyBladeEcho(content: string): boolean {
   )
 }
 
+// Both stop at the next opening marker, so unclosed echoes don't rescan the text.
+const BLADE_ECHO_REGEX = /\{\{(?:(?!\{\{)[\s\S])*?\}\}/y
+const BLADE_RAW_ECHO_REGEX = /\{!!(?:(?!\{!!)[\s\S])*?!!\}/y
+
 function findBladeEchoEnd(content: string, startIdx: number): number | null {
-  if (content.startsWith('{{', startIdx)) {
-    const endIdx = content.indexOf('}}', startIdx + 2)
-    if (endIdx === -1) {
-      return null
-    }
-
-    const end = endIdx + 2
-    return isLikelyBladeEcho(content.slice(startIdx, end)) ? end : null
+  if (content[startIdx] !== '{') {
+    return null
   }
 
-  if (content.startsWith('{!!', startIdx)) {
-    const endIdx = content.indexOf('!!}', startIdx + 3)
-    return endIdx === -1 ? null : endIdx + 3
+  BLADE_ECHO_REGEX.lastIndex = startIdx
+  const echo = BLADE_ECHO_REGEX.exec(content)
+  if (echo) {
+    return isLikelyBladeEcho(echo[0]) ? startIdx + echo[0].length : null
   }
 
-  return null
+  BLADE_RAW_ECHO_REGEX.lastIndex = startIdx
+  const rawEcho = BLADE_RAW_ECHO_REGEX.exec(content)
+  return rawEcho ? startIdx + rawEcho[0].length : null
 }
 
-function findBalancedParenthesisEnd(
+/**
+ * Returns the index right after the bracket that closes the one at `openIdx`,
+ * ignoring brackets inside strings and, between braces, inside comments.
+ */
+function findBalancedEnd(
   content: string,
-  openIdx: number
+  openIdx: number,
+  open: string,
+  close: string,
+  limit = content.length
 ): number | null {
   let balance = 1
-  let i = openIdx + 1
-  let inString = false
-  let stringChar = ''
+  let quote = ''
+  let hasBlockComments = open === '{'
+  // Only comments on their own line count: `//` may also be part of a URL
+  let isLineBlank = false
 
-  while (i < content.length) {
-    const char = content[i]
-    const prevChar = content[i - 1]
+  for (let i = openIdx + 1; i < limit; i++) {
+    const char = content.charAt(i)
 
-    if (inString) {
-      if (char === stringChar && prevChar !== '\\') {
-        inString = false
-      }
+    if (quote) {
+      if (char === '\\') i++
+      else if (char === quote) quote = ''
+    } else if (hasBlockComments && content.startsWith('/*', i)) {
+      const end = content.indexOf('*/', i + 2)
+      if (end === -1) hasBlockComments = false
+      else i = end + 1
+    } else if (open === '{' && isLineBlank && content.startsWith('//', i)) {
+      const end = content.indexOf('\n', i)
+      if (end === -1) return null
+      i = end
+      continue
     } else if (char === '"' || char === "'" || char === '`') {
-      inString = true
-      stringChar = char
-    } else if (char === '(') {
+      quote = char
+    } else if (char === open) {
       balance++
-    } else if (char === ')') {
-      balance--
-      if (balance === 0) {
-        return i + 1
-      }
+    } else if (char === close && --balance === 0) {
+      return i + 1
     }
 
-    i++
+    isLineBlank = char === '\n' || (isLineBlank && /\s/.test(char))
   }
 
   return null
 }
+
+const BLADE_NAME_REGEX = /[a-zA-Z_][a-zA-Z0-9_]*/y
 
 function findBladeDirectiveEnd(
   content: string,
@@ -306,7 +386,8 @@ function findBladeDirectiveEnd(
     return null
   }
 
-  const nameMatch = /^[a-zA-Z_][a-zA-Z0-9_]*/.exec(content.slice(startIdx + 1))
+  BLADE_NAME_REGEX.lastIndex = startIdx + 1
+  const nameMatch = BLADE_NAME_REGEX.exec(content)
   if (!nameMatch) {
     return null
   }
@@ -318,7 +399,13 @@ function findBladeDirectiveEnd(
 
   const afterNameIdx = startIdx + 1 + name.length
   if (content[afterNameIdx] === '(') {
-    return findBalancedParenthesisEnd(content, afterNameIdx)
+    return findBalancedEnd(
+      content,
+      afterNameIdx,
+      '(',
+      ')',
+      Math.min(content.length, afterNameIdx + MAX_BLADE_ARGUMENTS_LENGTH)
+    )
   }
 
   if (BLADE_DIRECTIVES_WITHOUT_PARENTHESES.has(name)) {
@@ -343,7 +430,7 @@ function containsBladeSyntax(content: string): boolean {
 
 function replaceBladeAttributeValues(tagContent: string): string {
   return tagContent.replace(
-    /([^\s=<>/]+)(\s*=\s*)(["'])([\s\S]*?)\3/g,
+    /(?<![^\s=<>/])([^\s=<>/]+)(\s*=\s*)(["'])([\s\S]*?)\3/g,
     (match, attr, equals, quote, value) => {
       if (!containsBladeSyntax(value)) {
         return match
@@ -502,25 +589,14 @@ export function isJsxSvg(svgContent: string): boolean {
     return true
   }
 
-  // Check for JSX expression values like ={2} or ={variable}
-  if (/=\{[^}]+\}/.test(svgContent)) {
-    return true
-  }
-
-  // Check for spread attributes like {...props}
-  if (/\{\.\.\.[^}]+\}/.test(svgContent)) {
-    return true
-  }
-
   // Check for className attribute
   if (/\bclassName=/.test(svgContent)) {
     return true
   }
 
   // Check for any known JSX camelCase attributes
-  for (const jsxAttr of Object.keys(jsxToSvgAttributeMap)) {
-    const regex = new RegExp(`\\b${jsxAttr}=`, 'g')
-    if (regex.test(svgContent)) {
+  for (const [, name] of svgContent.matchAll(/\b([a-zA-Z]+)=/g)) {
+    if (name && jsxToSvgNames.has(name)) {
       return true
     }
   }
@@ -546,266 +622,109 @@ export function isJsxSvg(svgContent: string): boolean {
     }
   }
 
-  // Check for JSX comments
-  if (/\{\/\*[\s\S]*?\*\/\}/.test(svgContent)) {
-    return true
-  }
-
   // Check for line comments // (common in JSX)
-  if (/^\s*\/\//m.test(svgContent)) {
+  if (/^[ \t]*\/\//m.test(svgContent)) {
     return true
   }
 
-  // Check for any other {braces} or {{interpolation}} (JSX text content or template interpolations)
+  // Check for any {expression}, {...spread}, {/* comment */} or {{interpolation}}
   // We exclude <style> tags as they naturally contain braces in CSS
-  const contentWithoutStyles = svgContent.replace(
-    /<style[\s\S]*?<\/style>/gi,
-    ''
-  )
-  if (/\{[\s\S]*?\}/.test(contentWithoutStyles)) {
-    return true
-  }
-
-  return false
+  const contentWithoutStyles = replaceElements(svgContent, 'style', () => '')
+  const braceIdx = contentWithoutStyles.indexOf('{')
+  return braceIdx !== -1 && contentWithoutStyles.includes('}', braceIdx)
 }
 
 /**
- * Converts JSX SVG syntax to valid SVG XML
- * - Converts expression values {2} to "2"
- * - Converts className to class
- * - Converts camelCase attributes to kebab-case
+ * Replaces every balanced `{...}` that starts with `marker` (whose last brace
+ * is at `braceOffset`). Stops at the first unbalanced one: the rest is malformed.
  */
-/**
- * Helper to replace JSX expressions like ={...} with ="..."
- * Handles nested braces and strings correctly
- */
+function replaceBraces(
+  content: string,
+  marker: string,
+  braceOffset: number,
+  replacer: (expression: string) => string
+): string {
+  let result = ''
+  let currentIndex = 0
+
+  while (currentIndex < content.length) {
+    const startIdx = content.indexOf(marker, currentIndex)
+    if (startIdx === -1) break
+
+    const end = findBalancedEnd(content, startIdx + braceOffset, '{', '}')
+    if (end === null) break
+
+    result +=
+      content.slice(currentIndex, startIdx) +
+      replacer(content.slice(startIdx + marker.length, end - 1))
+    currentIndex = end
+  }
+
+  return result + content.slice(currentIndex)
+}
+
+/** Replaces JSX expressions like ={...} with ="..." */
 function replaceJsxExpressions(content: string): string {
-  let result = ''
-  let currentIndex = 0
-
-  while (currentIndex < content.length) {
-    const startIdx = content.indexOf('={', currentIndex)
-    if (startIdx === -1) {
-      result += content.slice(currentIndex)
-      break
-    }
-
-    // Append everything before "={"
-    result += content.slice(currentIndex, startIdx)
-
-    // Find matching brace
-    let balance = 1
-    let j = startIdx + 2
-    let found = false
-    let inString = false
-    let stringChar = ''
-
-    while (j < content.length) {
-      const char = content[j]
-      const prevChar = content[j - 1]
-
-      if (inString) {
-        if (char === stringChar && prevChar !== '\\') {
-          inString = false
-        }
-      } else {
-        if (char === '"' || char === "'" || char === '`') {
-          inString = true
-          stringChar = char
-        } else if (char === '{') {
-          balance++
-        } else if (char === '}') {
-          balance--
-        }
-      }
-
-      j++
-
-      if (!inString && balance === 0) {
-        found = true
-        break
-      }
-    }
-
-    if (found) {
-      const expression = content.slice(startIdx + 2, j - 1)
-      result += `="${encodeJsx(expression)}"`
-      currentIndex = j
-    } else {
-      // Failed to find matching brace, just skip "={"
-      result += '={'
-      currentIndex = startIdx + 2
-    }
-  }
-
-  return result
+  return replaceBraces(
+    content,
+    '={',
+    1,
+    (expression) => `="${encodeJsx(expression)}"`
+  )
 }
 
-function replaceTextInterpolations(content: string): string {
+/** Replaces expressions in text content, like <text>{value}</text> */
+function replaceTextInterpolations(
+  content: string,
+  keepComments = false
+): string {
   let result = ''
   let currentIndex = 0
+  let scannedIndex = 0
+  // Whether the last angle bracket before the current position is a ">"
+  let isText = false
 
   while (currentIndex < content.length) {
-    // We only care about { that are between > and <
     const startIdx = content.indexOf('{', currentIndex)
-    if (startIdx === -1) {
-      result += content.slice(currentIndex)
-      break
+    if (startIdx === -1) break
+
+    for (; scannedIndex < startIdx; scannedIndex++) {
+      const char = content[scannedIndex]
+      if (char === '>') isText = true
+      else if (char === '<') isText = false
     }
 
-    // Heuristic: check if we are likely in text content
-    // We look back for > and ensure no < between > and {
-    const lastOpen = content.lastIndexOf('>', startIdx)
-    const lastClose = content.lastIndexOf('<', startIdx)
-    const isInsideTag = lastOpen !== -1 && lastOpen > lastClose
-
-    // If preceded by = or not inside a tag-content area, skip
-    if ((startIdx > 0 && content[startIdx - 1] === '=') || !isInsideTag) {
+    const isComment = content.startsWith('/*', startIdx + 1)
+    if (!isComment && (!isText || content[startIdx - 1] === '=')) {
       result += content.slice(currentIndex, startIdx + 1)
       currentIndex = startIdx + 1
       continue
     }
 
-    // Skip if it is a JSX comment start
-    if (content.startsWith('/*', startIdx + 1)) {
-      result += content.slice(currentIndex, startIdx + 1)
-      currentIndex = startIdx + 1
-      continue
-    }
+    const end = findBalancedEnd(content, startIdx, '{', '}')
+    if (end === null) break
 
-    // Append everything before "{"
     result += content.slice(currentIndex, startIdx)
-
-    // Find matching brace
-    let balance = 1
-    let j = startIdx + 1
-    let found = false
-    let inString = false
-    let stringChar = ''
-
-    while (j < content.length) {
-      const char = content[j]
-      const prevChar = content[j - 1]
-      if (inString) {
-        if (char === stringChar && prevChar !== '\\') inString = false
-      } else {
-        if (char === '"' || char === "'" || char === '`') {
-          inString = true
-          stringChar = char
-        } else if (char === '{') balance++
-        else if (char === '}') balance--
-      }
-      j++
-      if (!inString && balance === 0) {
-        found = true
-        break
-      }
+    if (!isComment || (keepComments && isText)) {
+      result += encodeJsx(content.slice(startIdx + 1, end - 1))
     }
-
-    if (found) {
-      const expression = content.slice(startIdx + 1, j - 1)
-      result += encodeJsx(expression)
-      currentIndex = j
-    } else {
-      result += '{'
-      currentIndex = startIdx + 1
-    }
+    currentIndex = end
+    // Angle brackets inside the expression are not tags of this level
+    scannedIndex = end
   }
-  return result
+
+  return result + content.slice(currentIndex)
 }
 
 function replaceJsxSpreads(content: string): string {
-  let result = ''
-  let currentIndex = 0
   let spreadIndex = 0
-
-  while (currentIndex < content.length) {
-    const startIdx = content.indexOf('{...', currentIndex)
-    if (startIdx === -1) {
-      result += content.slice(currentIndex)
-      break
-    }
-
-    // Append everything before "{..."
-    result += content.slice(currentIndex, startIdx)
-
-    // Find matching brace
-    let balance = 1
-    let j = startIdx + 4
-    let found = false
-    let inString = false
-    let stringChar = ''
-
-    while (j < content.length) {
-      const char = content[j]
-      const prevChar = content[j - 1]
-
-      if (inString) {
-        if (char === stringChar && prevChar !== '\\') {
-          inString = false
-        }
-      } else {
-        if (char === '"' || char === "'" || char === '`') {
-          inString = true
-          stringChar = char
-        } else if (char === '{') {
-          balance++
-        } else if (char === '}') {
-          balance--
-        }
-      }
-
-      j++
-
-      if (!inString && balance === 0) {
-        found = true
-        break
-      }
-    }
-
-    if (found) {
-      const expression = content.slice(startIdx + 4, j - 1).trim()
-      result += `data-spread-${spreadIndex++}="${encodeJsx(expression)}"`
-      currentIndex = j
-    } else {
-      result += '{...'
-      currentIndex = startIdx + 4
-    }
-  }
-
-  return result
-}
-
-function findBalancedBraceEnd(content: string, openIdx: number): number | null {
-  let balance = 1
-  let i = openIdx + 1
-  let inString = false
-  let stringChar = ''
-
-  while (i < content.length) {
-    const char = content[i]
-    const prevChar = content[i - 1]
-
-    if (inString) {
-      if (char === stringChar && prevChar !== '\\') {
-        inString = false
-      }
-    } else if (char === '"' || char === "'" || char === '`') {
-      inString = true
-      stringChar = char
-    } else if (char === '{') {
-      balance++
-    } else if (char === '}') {
-      balance--
-      if (balance === 0) {
-        return i + 1
-      }
-    }
-
-    i++
-  }
-
-  return null
+  return replaceBraces(
+    content,
+    '{...',
+    0,
+    (expression) =>
+      `data-spread-${spreadIndex++}="${encodeJsx(expression.trim())}"`
+  )
 }
 
 /**
@@ -815,32 +734,7 @@ function findBalancedBraceEnd(content: string, openIdx: number): number | null {
  * trip the preview's brace validation. Tokens are restored on the way back.
  */
 function replaceTemplateInterpolations(content: string): string {
-  let result = ''
-  let currentIndex = 0
-
-  while (currentIndex < content.length) {
-    const startIdx = content.indexOf('${', currentIndex)
-    if (startIdx === -1) {
-      result += content.slice(currentIndex)
-      break
-    }
-
-    // Append everything before "${"
-    result += content.slice(currentIndex, startIdx)
-
-    const end = findBalancedBraceEnd(content, startIdx + 1)
-    if (end === null) {
-      result += '${'
-      currentIndex = startIdx + 2
-      continue
-    }
-
-    const expression = content.slice(startIdx + 2, end - 1)
-    result += encodeTemplate(expression)
-    currentIndex = end
-  }
-
-  return result
+  return replaceBraces(content, '${', 1, encodeTemplate)
 }
 
 /**
@@ -851,13 +745,27 @@ export function stripTemplatePlaceholders(content: string): string {
   return content.replace(TEMPLATE_TOKEN_REGEX, '')
 }
 
-function removeJsxComments(content: string): string {
-  // Remove block comments {/* ... */}
-  content = content.replace(/\{\/\*[\s\S]*?\*\/\}/g, '')
-  // Remove line comments // ... that are on their own line (common in JSX)
-  // We use the 'm' flag so ^ matches start of line
-  content = content.replace(/^\s*\/\/.*$/gm, '')
-  return content
+/**
+ * JSX allows `// comment` lines between attributes, but XML doesn't. In text
+ * content those lines are just text.
+ */
+function removeLineCommentsInTags(content: string): string {
+  let scannedIndex = 0
+  let isTag = false
+
+  return content.replace(/^[ \t]*\/\/.*$/gm, (line, offset) => {
+    for (; scannedIndex < offset; scannedIndex++) {
+      const char = content[scannedIndex]
+      if (char === '<') isTag = true
+      else if (char === '>') isTag = false
+    }
+
+    if (!isTag) {
+      return line
+    }
+    scannedIndex = offset + line.length
+    return ''
+  })
 }
 
 function protectEncodedAttributes(content: string): string {
@@ -895,7 +803,11 @@ function protectEncodedAttributes(content: string): string {
         .replace(/\./g, '__DOT__')
 
       if (value !== undefined) {
-        return `data-better-svg-temp-${safeAttr}="${value}"`
+        // Code such as `a && b` or `foo("bar")` is not a valid XML attribute value
+        const safeValue = /["&<>{}\n]/.test(value)
+          ? encodeRaw(quote + value + quote)
+          : value
+        return `data-better-svg-temp-${safeAttr}="${safeValue}"`
       } else {
         // Boolean attribute
         return `data-better-svg-temp-${safeAttr}="__BOOLEAN__"`
@@ -922,7 +834,31 @@ function restoreEncodedAttributes(content: string): string {
       if (value === '__BOOLEAN__') {
         return attr
       }
-      return `${attr}="${value}"`
+      return `${attr}=${decodeRaw(value) ?? `"${value}"`}`
+    }
+  )
+}
+
+const STATIC_VALUE_REGEX =
+  /^\s*(?:(-?[\d.]+)|"([^"<&]*)"|'([^'"<&]*)'|`([^`"<&]*)`)\s*$/
+
+/**
+ * Converts JSX to an SVG that can be rendered: attributes with a literal value,
+ * like `strokeWidth={2}`, are applied. The result can't be converted back.
+ */
+export function convertJsxToPreviewSvg(
+  svgContent: string,
+  options: OptimizationOptions
+): string {
+  return convertJsxToSvg(svgContent, options).replace(
+    /data-better-svg-temp-([\w-]+)="(__JSX_BASE64__[^"]*)"/g,
+    (match, safeAttr, token) => {
+      const literal = decodeJsx(token)?.match(STATIC_VALUE_REGEX)
+      const value = literal?.slice(1).find((group) => group !== undefined)
+      if (value === undefined || value.includes(TEMPLATE_BASE64_PREFIX)) {
+        return match
+      }
+      return `${safeAttr.replace(/__COLON__/g, ':')}="${value}"`
     }
   )
 }
@@ -938,7 +874,7 @@ const STYLE_BLOCK_PLACEHOLDER = '__BESVG_STYLE_BLOCK_'
  * them untouched as well.
  */
 function maskStyleBlocks(content: string, store: string[]): string {
-  return content.replace(/<style[\s\S]*?<\/style\s*>/gi, (block) => {
+  return replaceElements(content, 'style', (block) => {
     const token = `${STYLE_BLOCK_PLACEHOLDER}${store.length}__`
     store.push(block)
     return token
@@ -974,9 +910,6 @@ export function convertJsxToSvg(
   // don't interfere with JSX brace parsing or the preview's brace validation.
   svgContent = replaceTemplateInterpolations(svgContent)
 
-  // Remove JSX comments first to avoid parsing issues
-  svgContent = removeJsxComments(svgContent)
-
   // Convert Blade-only attributes/directives into temporary SVG attributes.
   if (containsBladeSyntax(svgContent)) {
     svgContent = replaceBladeSyntaxInTags(svgContent)
@@ -986,21 +919,18 @@ export function convertJsxToSvg(
   svgContent = replaceJsxExpressions(svgContent)
 
   // Convert text interpolations like <text>{val}</text>
-  svgContent = replaceTextInterpolations(svgContent)
+  svgContent = replaceTextInterpolations(svgContent, options.keepComments)
 
   // Convert spread attributes {...props} to data-spread-i="props"
   // Using robust parser for nested braces
   svgContent = replaceJsxSpreads(svgContent)
 
-  if (options.useCamelCase) {
-    // Convert className to class
-    svgContent = svgContent.replace(/\bclassName=/g, 'class=')
+  // The code is already encoded, so its comments are safe from this
+  svgContent = removeLineCommentsInTags(svgContent)
 
-    // Convert all JSX camelCase attributes to SVG kebab-case
-    for (const [jsx, svg] of Object.entries(jsxToSvgAttributeMap)) {
-      const regex = new RegExp(`\\b${jsx}=`, 'g')
-      svgContent = svgContent.replace(regex, `${svg}=`)
-    }
+  if (options.useCamelCase) {
+    // Convert className to class and camelCase attributes to kebab-case
+    svgContent = renameAttributes(svgContent, jsxToSvgNames)
   }
 
   // Protect all attributes with encoded values from SVGO
@@ -1046,16 +976,8 @@ export function convertSvgToJsx(
   )
 
   if (options.useCamelCase) {
-    // Convert class to className
-    svgContent = svgContent.replace(/\bclass=/g, 'className=')
-
-    // Convert all SVG kebab-case attributes to JSX camelCase
-    for (const [svg, jsx] of Object.entries(svgToJsxAttributeMap)) {
-      // Need to escape hyphens and colons for regex
-      const escapedSvg = svg.replace(/[-:]/g, '\\$&')
-      const regex = new RegExp(`\\b${escapedSvg}=`, 'g')
-      svgContent = svgContent.replace(regex, `${jsx}=`)
-    }
+    // Convert class to className and kebab-case attributes to camelCase
+    svgContent = renameAttributes(svgContent, svgToJsxNames)
   }
 
   // Restore spread attributes
@@ -1078,31 +1000,7 @@ export function convertSvgToJsx(
     }
   )
 
-  // Decode Base64 expressions in attributes
-  // content="encoded" -> content={expression}
-  svgContent = svgContent.replace(
-    /([a-zA-Z0-9-:@.]+)=(["'])(__JSX_BASE64__[^"']*?__)\2/g,
-    (match, attr, quote, value) => {
-      const decoded = decodeJsx(value)
-      if (decoded !== null) {
-        return `${attr}={${decoded}}`
-      }
-      return match
-    }
-  )
-
-  // Decode Base64 expressions in text content
-  // >encoded< -> >{expression}<
-  svgContent = svgContent.replace(
-    />(__JSX_BASE64__[^<]*?__)</g,
-    (match, value) => {
-      const decoded = decodeJsx(value)
-      if (decoded !== null) {
-        return `>{${decoded}}<`
-      }
-      return match
-    }
-  )
+  svgContent = restoreJsxExpressions(svgContent)
 
   // Restore template-literal interpolations: token -> ${expr}
   svgContent = svgContent.replace(TEMPLATE_TOKEN_REGEX, (token) => {

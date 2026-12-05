@@ -46,14 +46,22 @@ const vscode = acquireVsCodeApi()
   let isAltPressed = false
   let svgFitFrame = null
 
+  // The shadow root keeps the styles of the SVG away from the panel controls
+  const svgRoot = svgWrapper.attachShadow({ mode: 'open' })
+  const svgStyles = document.createElement('style')
+  svgStyles.textContent = `
+    svg { max-width: none; max-height: none; display: block; }
+    svg:not([fill]) { fill: currentColor; }
+  `
+
   // Initialize color
   colorSwatch.style.backgroundColor = currentColor
   svgWrapper.style.color = currentColor
 
   // The color picker only has an effect on elements painted with `currentColor`.
   // Disable it when the current SVG doesn't use currentColor anywhere.
-  const updateColorPickerAvailability = () => {
-    const hasCurrentColor = /currentcolor/i.test(svgWrapper.innerHTML || '')
+  const updateColorPickerAvailability = (content) => {
+    const hasCurrentColor = /currentcolor/i.test(content)
     colorPickerWrapper.classList.toggle('disabled', !hasCurrentColor)
     colorPickerWrapper.setAttribute('aria-disabled', String(!hasCurrentColor))
     colorPickerWrapper.title = hasCurrentColor
@@ -61,7 +69,42 @@ const vscode = acquireVsCodeApi()
       : 'This SVG has no currentColor to change'
   }
 
-  updateColorPickerAvailability()
+  // SVG files are untrusted. The CSP already blocks their scripts and requests;
+  // this also removes everything that could load, run or navigate somewhere.
+  const parseSvg = (content) => {
+    const template = document.createElement('template')
+    template.innerHTML = content
+
+    for (const element of template.content.querySelectorAll('*')) {
+      if (
+        /^(script|iframe|frame|object|embed|link|meta|base|form)$/i.test(
+          element.localName
+        ) ||
+        /href$/i.test(element.getAttribute('attributeName') ?? '')
+      ) {
+        element.remove()
+        continue
+      }
+
+      for (const { name, value } of [...element.attributes]) {
+        const isExternalLink =
+          /^(xlink:)?href$/i.test(name) && !/^\s*(#|data:image\/)/i.test(value)
+        if (/^on/i.test(name) || isExternalLink) {
+          element.removeAttribute(name)
+        }
+      }
+
+      if (element.localName === 'style') {
+        // There is no :root inside a shadow tree
+        element.textContent = element.textContent.replace(
+          /(?<![\w\])-]):root\b/g,
+          ':host'
+        )
+      }
+    }
+
+    return template.content
+  }
 
   const getSvgBounds = (svg) => {
     try {
@@ -78,7 +121,9 @@ const vscode = acquireVsCodeApi()
           height: Math.max(bbox.height, 1)
         }
       }
-    } catch {}
+    } catch {
+      // getBBox throws when the SVG is not rendered: use its attributes instead
+    }
 
     const viewBox = svg.viewBox?.baseVal
     if (viewBox && (viewBox.width > 0 || viewBox.height > 0)) {
@@ -114,7 +159,7 @@ const vscode = acquireVsCodeApi()
   }
 
   const fitSvgToPreview = () => {
-    const svg = svgWrapper.querySelector('svg')
+    const svg = svgRoot.querySelector('svg')
     if (!svg) {
       return
     }
@@ -167,18 +212,13 @@ const vscode = acquireVsCodeApi()
     })
   }
 
-  scheduleSvgFit()
-
-  // Update preview with currentColor
-  const updatePreviewWithColor = (content) => {
-    const wrapper = $('#svgWrapper')
-    if (wrapper) {
-      wrapper.innerHTML = content
-      wrapper.style.color = currentColor
-      updateColorPickerAvailability()
-      scheduleSvgFit()
-      updateTransform()
-    }
+  const updatePreview = (content) => {
+    svgRoot.replaceChildren(svgStyles, parseSvg(content))
+    const bytes = new TextEncoder().encode(content).length
+    svgSize.textContent = content ? `(${(bytes / 1024).toFixed(1)} KB)` : ''
+    updateColorPickerAvailability(content)
+    scheduleSvgFit()
+    resetZoom()
   }
 
   const updateTransform = () => {
@@ -191,15 +231,6 @@ const vscode = acquireVsCodeApi()
     translateX = 0
     translateY = 0
     updateTransform()
-  }
-
-  const updateSvgFileSize = () => {
-    const wrapper = $('#svgWrapper')
-    if (wrapper) {
-      const byteSize = wrapper.getHTML().length
-      const size = (byteSize / 1024).toFixed(1)
-      svgSize.textContent = `(${size} KB)`
-    }
   }
 
   colorPickerWrapper.addEventListener('click', () => {
@@ -364,14 +395,12 @@ const vscode = acquireVsCodeApi()
   window.addEventListener('message', (event) => {
     const message = event.data
     if (message.type === 'update') {
-      updateSvgFileSize()
-      updatePreviewWithColor(message.content)
-      resetZoom()
+      updatePreview(message.content)
     } else if (message.type === 'clear') {
-      updateSvgFileSize()
-      svgWrapper.innerHTML = ''
-      updateColorPickerAvailability()
-      resetZoom()
+      updatePreview('')
     }
   })
+
+  updatePreview('')
+  vscode.postMessage({ type: 'ready' })
 })()

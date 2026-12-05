@@ -17,164 +17,93 @@
 import * as vscode from 'vscode'
 import * as fs from 'fs'
 import { optimizeSvgDocument } from './svgOptimizationService'
+import { isSvgFile } from './utils'
+import { renderWebviewHtml } from './webviewHtml'
 
 export class SvgPreviewProvider implements vscode.WebviewViewProvider {
   public static readonly viewType = 'betterSvg.preview'
-  private _view?: vscode.WebviewView | undefined
-  private _currentDocument?: vscode.TextDocument | undefined
-  private readonly context: vscode.ExtensionContext
+  private view: vscode.WebviewView | undefined
+  private currentUri: vscode.Uri | undefined
+  private readonly webviewRoot: vscode.Uri
 
-  constructor(context: vscode.ExtensionContext) {
-    this.context = context
+  constructor(extensionUri: vscode.Uri) {
+    this.webviewRoot = vscode.Uri.joinPath(extensionUri, 'dist', 'webview')
   }
 
   public get isVisible(): boolean {
-    return this._view?.visible ?? false
+    return this.view?.visible ?? false
   }
 
-  public resolveWebviewView(
-    webviewView: vscode.WebviewView,
-    _context: vscode.WebviewViewResolveContext,
-    _token: vscode.CancellationToken
-  ): void {
-    this._view = webviewView
+  public resolveWebviewView(webviewView: vscode.WebviewView): void {
+    const { webview } = webviewView
+    this.view = webviewView
 
-    webviewView.webview.options = {
-      enableScripts: true,
-      localResourceRoots: [this.context.extensionUri]
+    const document = vscode.window.activeTextEditor?.document
+    if (document && isSvgFile(document.fileName)) {
+      this.currentUri = document.uri
     }
 
-    // Initialize with current document if it's an SVG
-    const editor = vscode.window.activeTextEditor
-    if (editor && editor.document.fileName.endsWith('.svg')) {
-      this._currentDocument = editor.document
-      webviewView.webview.html = this.getHtmlForWebview(
-        webviewView.webview,
-        editor.document
-      )
-    } else {
-      webviewView.webview.html = this.getHtmlForWebview(
-        webviewView.webview,
-        null
-      )
-    }
-
-    // Handle messages from webview
-    webviewView.webview.onDidReceiveMessage((e) => {
-      switch (e.type) {
-        case 'update':
-          if (this._currentDocument) {
-            this.updateTextDocument(this._currentDocument, e.content)
-          }
-          break
-        case 'optimize':
-          if (this._currentDocument) {
-            optimizeSvgDocument(this._currentDocument)
-          }
-          break
+    const messageListener = webview.onDidReceiveMessage((message) =>
+      this.handleMessage(message)
+    )
+    webviewView.onDidDispose(() => {
+      messageListener.dispose()
+      if (this.view === webviewView) {
+        this.view = undefined
       }
     })
+
+    webview.options = {
+      enableScripts: true,
+      localResourceRoots: [this.webviewRoot]
+    }
+    webview.html = this.getHtml(webview)
   }
 
   public updatePreview(document: vscode.TextDocument) {
-    if (this._view) {
-      this._currentDocument = document
-      this._view.webview.postMessage({
-        type: 'update',
-        content: document.getText()
-      })
-    }
+    this.currentUri = document.uri
+    this.view?.webview.postMessage({
+      type: 'update',
+      content: document.getText()
+    })
   }
 
   public clearPreview() {
-    if (this._view) {
-      this._currentDocument = undefined
-      this._view.webview.postMessage({
-        type: 'clear'
-      })
-    }
+    this.currentUri = undefined
+    this.view?.webview.postMessage({ type: 'clear' })
   }
 
-  private getHtmlForWebview(
-    webview: vscode.Webview,
-    document: vscode.TextDocument | null
-  ): string {
+  private async handleMessage(message: { type?: string } | undefined) {
+    const uri = this.currentUri
+    if (!uri) {
+      return
+    }
+
     try {
-      const svgContent = document ? document.getText() : '<svg></svg>'
-
-      // Get default color from configuration
-      const config = vscode.workspace.getConfiguration('betterSvg')
-      const defaultColor = config.get<string>('defaultColor', '#ffffff')
-
-      // Debug info
-      const extensionUri = this.context.extensionUri
-      if (!extensionUri) {
-        vscode.window.showErrorMessage('Better SVG: extensionUri is undefined!')
-        throw new Error('extensionUri is undefined')
+      const document = await vscode.workspace.openTextDocument(uri)
+      if (message?.type === 'ready' && uri === this.currentUri) {
+        this.updatePreview(document)
+      } else if (message?.type === 'optimize') {
+        await optimizeSvgDocument(document)
       }
-
-      // Get URIs for webview resources
-      const scriptUri = webview.asWebviewUri(
-        vscode.Uri.joinPath(extensionUri, 'dist', 'webview', 'main.js')
-      )
-      const stylesUri = webview.asWebviewUri(
-        vscode.Uri.joinPath(extensionUri, 'dist', 'webview', 'styles.css')
-      )
-
-      // Read HTML template
-      const htmlUri = vscode.Uri.joinPath(
-        extensionUri,
-        'dist',
-        'webview',
-        'index.html'
-      )
-      const htmlPath = htmlUri.fsPath
-
-      if (!htmlPath) {
-        vscode.window.showErrorMessage(
-          `Better SVG: htmlPath is undefined! URI: ${htmlUri.toString()}`
-        )
-        throw new Error('htmlPath is undefined')
-      }
-
-      let html: string
-      try {
-        html = fs.readFileSync(htmlPath, 'utf8')
-      } catch (readError: any) {
-        vscode.window.showErrorMessage(
-          'Better SVG: Failed to read HTML file!\n' +
-            `Path: ${htmlPath}\n` +
-            `Error: ${readError.message}`
-        )
-        throw readError
-      }
-
-      // Replace placeholders
-      html = html
-        .replace(/{{cspSource}}/g, webview.cspSource)
-        .replace(/{{stylesUri}}/g, stylesUri.toString())
-        .replace(/{{scriptUri}}/g, scriptUri.toString())
-        .replace(/{{svgContent}}/g, () => svgContent)
-        .replace(/{{defaultColor}}/g, defaultColor)
-
-      return html
-    } catch (error: any) {
-      vscode.window.showErrorMessage(
-        'Better SVG: Error in getHtmlForWebview!\n' +
-          `Message: ${error.message}\n` +
-          `Stack: ${error.stack?.substring(0, 200)}`
-      )
-      throw error
+    } catch (error) {
+      vscode.window.showErrorMessage(`Failed to open SVG: ${error}`)
     }
   }
 
-  private updateTextDocument(document: vscode.TextDocument, content: string) {
-    const edit = new vscode.WorkspaceEdit()
-    edit.replace(
-      document.uri,
-      new vscode.Range(0, 0, document.lineCount, 0),
-      content
+  private getHtml(webview: vscode.Webview): string {
+    const getUri = (file: string) => vscode.Uri.joinPath(this.webviewRoot, file)
+
+    return renderWebviewHtml(
+      fs.readFileSync(getUri('index.html').fsPath, 'utf8'),
+      {
+        cspSource: webview.cspSource,
+        scriptUri: webview.asWebviewUri(getUri('main.js')).toString(),
+        stylesUri: webview.asWebviewUri(getUri('styles.css')).toString(),
+        defaultColor: vscode.workspace
+          .getConfiguration('betterSvg')
+          .get<string>('defaultColor', '#ffffff')
+      }
     )
-    vscode.workspace.applyEdit(edit)
   }
 }

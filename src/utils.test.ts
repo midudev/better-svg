@@ -2,6 +2,7 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert'
 import {
   calculateSavings,
+  debounce,
   ensureMinimumSize,
   formatBytes,
   formatKilobytes,
@@ -49,7 +50,43 @@ describe('propagateRootStroke', () => {
   })
 })
 
+describe('debounce', () => {
+  it('runs once with the last arguments, unless it is disposed', (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const calls: number[] = []
+    const debounced = debounce((value: number) => calls.push(value), 100)
+
+    debounced(1)
+    debounced(2)
+    t.mock.timers.tick(100)
+    assert.deepStrictEqual(calls, [2])
+
+    debounced(3)
+    debounced.dispose()
+    t.mock.timers.tick(100)
+    assert.deepStrictEqual(calls, [2])
+  })
+})
+
 describe('ensureMinimumSize', () => {
+  it('does not confuse stroke-width with width', () => {
+    assert.strictEqual(
+      ensureMinimumSize('<svg stroke-width="2" width="24" height="24">', 48),
+      '<svg stroke-width="2" width="48" height="48">'
+    )
+  })
+
+  it('supports viewBox values separated by commas and ignores empty ones', () => {
+    assert.strictEqual(
+      ensureMinimumSize('<svg viewBox="0,0,10,20">', 40),
+      '<svg width="20" height="40" viewBox="0,0,10,20">'
+    )
+    assert.strictEqual(
+      ensureMinimumSize('<svg viewBox="0 0 0 0">', 40),
+      '<svg width="40" height="40" viewBox="0 0 0 0">'
+    )
+  })
+
   it('scales explicit small dimensions', () => {
     const svg = '<svg width="12" height="6"><path /></svg>'
 

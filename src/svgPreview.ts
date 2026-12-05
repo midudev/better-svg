@@ -15,11 +15,17 @@
  */
 
 import {
-  convertJsxToSvg,
+  convertJsxToPreviewSvg,
   stripTemplatePlaceholders,
   type OptimizationOptions
 } from './svgTransform'
-import { ensureMinimumSize, propagateRootStroke } from './utils'
+import { findElements, replaceElements } from './svgElements'
+import {
+  ensureMinimumSize,
+  getAttribute,
+  propagateRootStroke,
+  removeAttribute
+} from './utils'
 
 export type SvgPreviewKind = 'svg' | 'symbol' | 'use'
 
@@ -37,37 +43,45 @@ export interface SvgPreviewOptions extends OptimizationOptions {
 }
 
 interface SvgSymbolDefinition {
-  id: string
   source: string
   attrs: string
-  inner: string
 }
 
-const SVG_TAG_REGEX = /<svg\b[\s\S]*?>[\s\S]*?<\/svg\s*>/gi
-const SYMBOL_TAG_REGEX = /<symbol\b([^>]*)>([\s\S]*?)<\/symbol\s*>/gi
-const USE_TAG_REGEX = /<use\b[^>]*(?:\/>|>[\s\S]*?<\/use\s*>)/gi
+type SymbolLookup = () => Map<string, SvgSymbolDefinition>
+
+interface PreviewElement {
+  kind: SvgPreviewKind
+  startIndex: number
+  length: number
+}
+
+// Larger SVGs are not useful as a gutter icon or hover and are slow to convert.
+const MAX_SOURCE_LENGTH = 250_000
+// Every <use> embeds its symbol, so a small document can expand into gigabytes.
+const MAX_TOTAL_PREVIEW_LENGTH = 20_000_000
 
 export function collectSvgPreviewCandidates(
   documentText: string,
   options: SvgPreviewOptions
 ): SvgPreviewCandidate[] {
-  const convertedDocumentText = convertJsxToSvg(documentText, options)
-  const symbols = collectSymbols(convertedDocumentText)
+  const getSymbols = createSymbolLookup(documentText, options)
   const candidates: SvgPreviewCandidate[] = []
+  let totalLength = 0
 
-  addMatches(documentText, SVG_TAG_REGEX, 'svg', candidates, (source) =>
-    buildSvgPreview(source, symbols, options)
-  )
-  addMatches(documentText, SYMBOL_TAG_REGEX, 'symbol', candidates, (source) =>
-    buildSymbolPreview(source, options)
-  )
-  addMatches(documentText, USE_TAG_REGEX, 'use', candidates, (source) =>
-    buildUsePreview(source, symbols, options)
-  )
+  for (const element of findPreviewElements(documentText)) {
+    const candidate = buildCandidate(documentText, element, getSymbols, options)
+    if (!candidate) {
+      continue
+    }
 
-  return candidates.sort(
-    (a, b) => a.startIndex - b.startIndex || a.length - b.length
-  )
+    totalLength += candidate.previewSvg.length
+    if (totalLength > MAX_TOTAL_PREVIEW_LENGTH) {
+      break
+    }
+    candidates.push(candidate)
+  }
+
+  return candidates
 }
 
 export function findSvgPreviewAtOffset(
@@ -75,15 +89,22 @@ export function findSvgPreviewAtOffset(
   offset: number,
   options: SvgPreviewOptions
 ): SvgPreviewCandidate | null {
-  const candidates = collectSvgPreviewCandidates(documentText, options)
+  const getSymbols = createSymbolLookup(documentText, options)
+  const elements = findPreviewElements(documentText)
     .filter(
-      (candidate) =>
-        offset >= candidate.startIndex &&
-        offset <= candidate.startIndex + candidate.length
+      ({ startIndex, length }) =>
+        offset >= startIndex && offset <= startIndex + length
     )
     .sort((a, b) => a.length - b.length)
 
-  return candidates[0] ?? null
+  for (const element of elements) {
+    const candidate = buildCandidate(documentText, element, getSymbols, options)
+    if (candidate) {
+      return candidate
+    }
+  }
+
+  return null
 }
 
 export function svgToDataUri(svgContent: string): string {
@@ -91,99 +112,118 @@ export function svgToDataUri(svgContent: string): string {
   return `data:image/svg+xml;base64,${base64Svg}`
 }
 
-function addMatches(
-  documentText: string,
-  regex: RegExp,
-  kind: SvgPreviewKind,
-  candidates: SvgPreviewCandidate[],
-  buildPreview: (source: string) => string | null
-): void {
-  regex.lastIndex = 0
-  let match: RegExpExecArray | null
-  while ((match = regex.exec(documentText))) {
-    const source = match[0]
-    const previewSvg = buildPreview(source)
-    if (!previewSvg) {
-      continue
-    }
-
-    candidates.push({
-      kind,
-      source,
-      previewSvg,
-      startIndex: match.index,
-      length: source.length
-    })
-  }
+function findPreviewElements(documentText: string): PreviewElement[] {
+  return (['svg', 'symbol', 'use'] as const)
+    .flatMap((kind) =>
+      findElements(documentText, kind)
+        // Only <use> has something to render when it is self-closing
+        .filter(({ selfClosing }) => kind === 'use' || !selfClosing)
+        .map(({ start, end }) => ({
+          kind,
+          startIndex: start,
+          length: end - start
+        }))
+    )
+    .sort((a, b) => a.startIndex - b.startIndex || a.length - b.length)
 }
 
-function collectSymbols(
-  documentText: string
-): Map<string, SvgSymbolDefinition> {
-  const symbols = new Map<string, SvgSymbolDefinition>()
-  let match: RegExpExecArray | null
-
-  SYMBOL_TAG_REGEX.lastIndex = 0
-  while ((match = SYMBOL_TAG_REGEX.exec(documentText))) {
-    const attrs = match[1] ?? ''
-    const id = getAttribute(attrs, 'id')
-    if (!id) {
-      continue
-    }
-
-    symbols.set(id, {
-      id,
-      source: match[0],
-      attrs,
-      inner: match[2] ?? ''
-    })
+function buildCandidate(
+  documentText: string,
+  { kind, startIndex, length }: PreviewElement,
+  getSymbols: SymbolLookup,
+  options: SvgPreviewOptions
+): SvgPreviewCandidate | null {
+  if (length > MAX_SOURCE_LENGTH) {
+    return null
   }
 
-  return symbols
+  const source = documentText.slice(startIndex, startIndex + length)
+  const previewSvg =
+    kind === 'svg'
+      ? buildSvgPreview(source, getSymbols, options)
+      : kind === 'symbol'
+        ? buildSymbolPreview(source, options)
+        : buildUsePreview(source, getSymbols, options)
+
+  return previewSvg ? { kind, source, previewSvg, startIndex, length } : null
+}
+
+/** Symbols are only parsed the first time a `<use>` needs them. */
+function createSymbolLookup(
+  documentText: string,
+  options: SvgPreviewOptions
+): SymbolLookup {
+  let symbols: Map<string, SvgSymbolDefinition> | undefined
+
+  return () => {
+    if (!symbols) {
+      symbols = new Map()
+      for (const { start, end } of findElements(documentText, 'symbol')) {
+        if (end - start > MAX_SOURCE_LENGTH) {
+          continue
+        }
+
+        const source = convertJsxToPreviewSvg(
+          documentText.slice(start, end),
+          options
+        )
+        const attrs = source.match(/^<symbol\b([^>]*)>/i)?.[1] ?? ''
+        const id = getAttribute(attrs, 'id')
+        if (id) {
+          symbols.set(id, { source, attrs })
+        }
+      }
+    }
+
+    return symbols
+  }
 }
 
 function buildSvgPreview(
   source: string,
-  symbols: Map<string, SvgSymbolDefinition>,
+  getSymbols: SymbolLookup,
   options: SvgPreviewOptions
 ): string | null {
-  const svgContent = convertJsxToSvg(source, options)
-  return preparePreviewSvg(resolveUseReferences(svgContent, symbols), options)
+  const svgContent = convertJsxToPreviewSvg(source, options)
+  return preparePreviewSvg(
+    resolveUseReferences(svgContent, getSymbols),
+    options
+  )
 }
 
 function buildSymbolPreview(
   source: string,
   options: SvgPreviewOptions
 ): string | null {
-  const symbolContent = convertJsxToSvg(source, options)
+  const symbolContent = convertJsxToPreviewSvg(source, options)
   const match = symbolContent.match(
-    /^<symbol\b([^>]*)>([\s\S]*?)<\/symbol\s*>$/i
+    /^<symbol\b([^>]*)>([\s\S]*)<\/symbol\s*>$/i
   )
   if (!match) {
     return null
   }
 
-  const attrs = omitAttributes(match[1] ?? '', ['id'])
+  const attrs = omitId(match[1] ?? '')
   return preparePreviewSvg(`<svg${attrs}>${match[2] ?? ''}</svg>`, options)
 }
 
 function buildUsePreview(
   source: string,
-  symbols: Map<string, SvgSymbolDefinition>,
+  getSymbols: SymbolLookup,
   options: SvgPreviewOptions
 ): string | null {
-  const useContent = convertJsxToSvg(source, options)
+  const useContent = convertJsxToPreviewSvg(source, options)
   const referenceId = getUseReferenceId(useContent)
   if (!referenceId) {
     return null
   }
 
-  const symbol = symbols.get(referenceId)
+  const symbol = getSymbols().get(referenceId)
   if (!symbol) {
     return null
   }
 
-  const rootAttrs = omitAttributes(symbol.attrs, ['id'])
+  const rootAttrs = omitId(symbol.attrs)
   return preparePreviewSvg(
     `<svg${rootAttrs}><defs>${symbol.source}</defs>${useContent}</svg>`,
     options
@@ -192,23 +232,31 @@ function buildUsePreview(
 
 function resolveUseReferences(
   svgContent: string,
-  symbols: Map<string, SvgSymbolDefinition>
+  getSymbols: SymbolLookup
 ): string {
-  const referenceIds = getUseReferenceIds(svgContent).filter(
-    (id) => !hasSymbolDefinition(svgContent, id) && symbols.has(id)
-  )
+  const referencedIds = getUseReferenceIds(svgContent)
+  if (referencedIds.length === 0) {
+    return svgContent
+  }
 
+  const ownIds = getSymbolIds(svgContent)
+  const missingIds = referencedIds.filter((id) => !ownIds.has(id))
+  if (missingIds.length === 0) {
+    return svgContent
+  }
+
+  const symbols = getSymbols()
+  const referenceIds = missingIds.filter((id) => symbols.has(id))
   if (referenceIds.length === 0) {
     return svgContent
   }
 
-  const uniqueReferenceIds = [...new Set(referenceIds)]
-  const defs = uniqueReferenceIds
+  const defs = referenceIds
     .map((id) => symbols.get(id)?.source)
     .filter((source): source is string => Boolean(source))
     .join('')
 
-  const firstReferenceId = uniqueReferenceIds[0]
+  const firstReferenceId = referenceIds[0]
   if (!firstReferenceId) {
     return svgContent
   }
@@ -227,15 +275,17 @@ function preparePreviewSvg(
   options: SvgPreviewOptions
 ): string | null {
   let previewSvg = stripTemplatePlaceholders(svgContent)
+
+  // Check this first, so unrenderable SVGs don't cost more than this
+  const validationContent = replaceElements(previewSvg, 'style', () => '')
+  if (validationContent.includes('{') || validationContent.includes('}')) {
+    return null
+  }
+
   previewSvg = ensureXmlns(previewSvg)
   previewSvg = previewSvg.replace(/currentColor/g, options.contrastColor)
   previewSvg = propagateRootStroke(previewSvg)
   previewSvg = ensureMinimumSize(previewSvg, options.minSize)
-
-  const validationContent = previewSvg.replace(/<style[\s\S]*?<\/style>/gi, '')
-  if (validationContent.includes('{') || validationContent.includes('}')) {
-    return null
-  }
 
   return previewSvg
 }
@@ -270,30 +320,26 @@ function ensureRootViewBox(
     return svgContent
   }
 
-  return svgContent.replace(/<svg\b([^>]*)>/i, `<svg$1 viewBox="${viewBox}">`)
+  return svgContent.replace(
+    /<svg\b[^>]*>/i,
+    (tag) => `${tag.slice(0, -1)} viewBox="${viewBox}">`
+  )
 }
 
-function hasSymbolDefinition(svgContent: string, id: string): boolean {
-  const escapedId = escapeRegExp(id)
-  return new RegExp(
-    `<symbol\\b[^>]*\\bid\\s*=\\s*["']${escapedId}["']`,
-    'i'
-  ).test(svgContent)
+function getSymbolIds(svgContent: string): Set<string | null> {
+  return new Set(
+    [...svgContent.matchAll(/<symbol\b[^>]*>/gi)].map(([tag]) =>
+      getAttribute(tag, 'id')
+    )
+  )
 }
 
 function getUseReferenceIds(svgContent: string): string[] {
-  const referenceIds: string[] = []
-  let match: RegExpExecArray | null
+  const referenceIds = findElements(svgContent, 'use')
+    .map(({ start, end }) => getUseReferenceId(svgContent.slice(start, end)))
+    .filter((id): id is string => id !== null)
 
-  USE_TAG_REGEX.lastIndex = 0
-  while ((match = USE_TAG_REGEX.exec(svgContent))) {
-    const id = getUseReferenceId(match[0])
-    if (id) {
-      referenceIds.push(id)
-    }
-  }
-
-  return referenceIds
+  return [...new Set(referenceIds)]
 }
 
 function getUseReferenceId(useTag: string): string | null {
@@ -306,30 +352,6 @@ function getUseReferenceId(useTag: string): string | null {
   return href.slice(1)
 }
 
-function getAttribute(attrs: string, name: string): string | null {
-  const escapedName = escapeRegExp(name)
-  const match = attrs.match(
-    new RegExp(`\\b${escapedName}\\s*=\\s*(["'])(.*?)\\1`, 'i')
-  )
-  return match?.[2] ?? null
-}
-
-function omitAttributes(attrs: string, names: string[]): string {
-  const result = names.reduce((currentAttrs, name) => {
-    const escapedName = escapeRegExp(name)
-    return currentAttrs.replace(
-      new RegExp(`\\s*\\b${escapedName}\\s*=\\s*(["']).*?\\1`, 'gi'),
-      ''
-    )
-  }, attrs)
-
-  if (result.length > 0 && !/^\s/.test(result)) {
-    return ` ${result}`
-  }
-
-  return result
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+function omitId(attrs: string): string {
+  return ` ${removeAttribute(attrs, 'id').trim()}`
 }

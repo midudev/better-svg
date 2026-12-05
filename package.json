@@ -126,6 +126,10 @@
         {
           "command": "betterSvg.optimize",
           "when": "editorTextFocus && resourceExtname == .svg"
+        },
+        {
+          "command": "betterSvg.optimizeFromHover",
+          "when": "false"
         }
       ],
       "editor/title": [
@@ -133,6 +137,13 @@
           "command": "betterSvg.optimize",
           "when": "resourceExtname == .svg",
           "group": "navigation"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "betterSvg.optimize",
+          "when": "resourceExtname == .svg",
+          "group": "7_modification"
         }
       ]
     },
@@ -217,9 +228,8 @@
     "install:local": "bash scripts/install-local.sh",
     "check": "pnpm check-types",
     "check-types": "tsc --noEmit",
-    "copy-webview": "mkdir -p dist/webview && cp src/webview/*.html src/webview/*.css src/webview/*.js dist/webview/",
+    "copy-webview": "mkdir -p dist/webview && cp src/webview/index.html src/webview/styles.css src/webview/main.js dist/webview/",
     "test": "node --import tsx --test src/*.test.ts",
-    "test:vscode": "vscode-test",
     "lint": "eslint src",
     "debug-svg": "node src/debug_svgo.js",
     "format": "prettier --write .",
@@ -227,17 +237,19 @@
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
-    "@types/node": "^18.15.0",
+    "@types/jsdom": "30.0.0",
+    "@types/node": "^26.6.11",
     "@types/vscode": "^1.85.0",
     "esbuild": "0.28.2",
-    "eslint": "10.13.0",
-    "eslint-config-prettier": "10.1.8",
-    "globals": "17.13.0",
+    "eslint": "10.16.0",
+    "eslint-config-prettier": "10.1.9",
+    "globals": "17.15.0",
+    "jsdom": "31.0.1",
     "npm-run-all": "4.1.5",
-    "prettier": "3.9.10",
+    "prettier": "3.10.2",
     "tsx": "4.23.15",
-    "typescript": "5.9.3",
-    "typescript-eslint": "8.72.1"
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.74.0"
   },
   "dependencies": {
     "svgo": "4.1.0"

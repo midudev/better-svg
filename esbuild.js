@@ -12,6 +12,8 @@ async function main() {
     sourcemap: !production,
     sourcesContent: false,
     platform: 'node',
+    // Node.js version of the oldest supported VS Code (1.85)
+    target: 'node18',
     outfile: 'dist/extension.js',
     external: ['vscode'],
     logLevel: 'warning',

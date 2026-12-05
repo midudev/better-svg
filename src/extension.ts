@@ -17,341 +17,189 @@
 import * as vscode from 'vscode'
 import { SvgPreviewProvider } from './svgEditorProvider'
 import { SvgGutterPreview, SvgHoverProvider } from './svgGutterPreview'
-import { optimize } from 'svgo/browser'
-import {
-  prepareForOptimization,
-  finalizeAfterOptimization,
-  matchAttributeQuoteStyle
-} from './svgTransform'
 import { SUPPORTED_LANGUAGES } from './consts'
-import { calculateSavings } from './utils'
 import {
-  getSvgoOptions,
-  getSvgoPlugins,
-  optimizeSvgDocument
+  optimizeSvgDocument,
+  optimizeSvgInline
 } from './svgOptimizationService'
-
-let previewProvider: SvgPreviewProvider
-let gutterPreview: SvgGutterPreview
+import { debounce, isSvgFile } from './utils'
 
 export function activate(context: vscode.ExtensionContext) {
-  try {
-    if (!context.extensionUri) {
-      vscode.window.showErrorMessage(
-        'Better SVG: Extension context.extensionUri is undefined!'
-      )
-      throw new Error('Extension context.extensionUri is undefined')
+  const previewProvider = new SvgPreviewProvider(context.extensionUri)
+  const gutterPreview = new SvgGutterPreview()
+
+  const updateGutter = () => {
+    const editor = vscode.window.activeTextEditor
+    if (editor) {
+      gutterPreview.updateDecorations(editor)
+    }
+  }
+
+  const setSvgOpen = (isOpen: boolean) =>
+    vscode.commands.executeCommand('setContext', 'betterSvg.hasSvgOpen', isOpen)
+
+  const collapsePreview = () => {
+    const config = vscode.workspace.getConfiguration('betterSvg')
+    if (config.get<boolean>('autoCollapse', true)) {
+      setSvgOpen(false)
+      previewProvider.clearPreview()
+    }
+  }
+
+  const updatePreview = () => {
+    const document = vscode.window.activeTextEditor?.document
+    if (!document || !isSvgFile(document.fileName)) {
+      collapsePreview()
+      return
     }
 
-    // Initialize context for view visibility
-    vscode.commands.executeCommand('setContext', 'betterSvg.hasSvgOpen', false)
+    setSvgOpen(true)
 
-    // Register preview provider
-    previewProvider = new SvgPreviewProvider(context)
-    context.subscriptions.push(
-      vscode.window.registerWebviewViewProvider(
-        SvgPreviewProvider.viewType,
-        previewProvider,
-        { webviewOptions: { retainContextWhenHidden: true } }
-      )
-    )
-
-    // Initialize SVG Gutter Preview
-    gutterPreview = new SvgGutterPreview()
-    if (vscode.window.activeTextEditor) {
-      gutterPreview.updateDecorations(vscode.window.activeTextEditor)
+    const config = vscode.workspace.getConfiguration('betterSvg')
+    if (
+      config.get<boolean>('autoReveal', true) &&
+      document.uri.scheme === 'file' &&
+      previewProvider.isVisible
+    ) {
+      vscode.commands.executeCommand('betterSvg.preview.focus')
     }
 
-    // Register SVG Hover Provider for all supported languages
-    const svgHoverProvider = new SvgHoverProvider()
+    previewProvider.updatePreview(document)
+  }
 
-    context.subscriptions.push(
-      vscode.languages.registerHoverProvider(
-        SUPPORTED_LANGUAGES.map((language) => ({
-          language,
-          scheme: 'file'
-        })),
-        svgHoverProvider
-      )
-    )
+  const updateGutterSoon = debounce(updateGutter, 500)
+  const updatePreviewContentSoon = debounce(() => {
+    const document = vscode.window.activeTextEditor?.document
+    if (document && isSvgFile(document.fileName)) {
+      previewProvider.updatePreview(document)
+    }
+  }, 150)
+  // Auto-reveal if an SVG is already open on activation, once everything is ready
+  const updatePreviewOnStartup = debounce(updatePreview, 100)
 
-    // Update decorations when active editor changes
-    context.subscriptions.push(
-      vscode.window.onDidChangeActiveTextEditor((editor) => {
-        if (editor) {
-          gutterPreview.updateDecorations(editor)
-        }
-      })
-    )
+  setSvgOpen(false)
+  updateGutter()
+  updatePreviewOnStartup()
 
-    // Update decorations when document changes
-    let timeout: NodeJS.Timeout | undefined
-    const triggerUpdate = (editor: vscode.TextEditor) => {
-      if (timeout) {
-        clearTimeout(timeout)
+  context.subscriptions.push(
+    gutterPreview,
+    updateGutterSoon,
+    updatePreviewContentSoon,
+    updatePreviewOnStartup,
+    vscode.window.registerWebviewViewProvider(
+      SvgPreviewProvider.viewType,
+      previewProvider,
+      { webviewOptions: { retainContextWhenHidden: true } }
+    ),
+    vscode.languages.registerHoverProvider(
+      SUPPORTED_LANGUAGES.map((language) => ({ language, scheme: 'file' })),
+      new SvgHoverProvider()
+    ),
+    vscode.window.onDidChangeActiveTextEditor(() => {
+      updateGutter()
+      updatePreview()
+    }),
+    vscode.window.onDidChangeActiveColorTheme(updateGutter),
+    vscode.workspace.onDidChangeConfiguration((event) => {
+      if (event.affectsConfiguration('betterSvg.showGutterPreview')) {
+        updateGutter()
       }
-      timeout = setTimeout(() => {
-        gutterPreview.updateDecorations(editor)
-      }, 500)
-    }
+    }),
+    vscode.workspace.onDidChangeTextDocument(({ document }) => {
+      if (document === vscode.window.activeTextEditor?.document) {
+        updateGutterSoon()
+        updatePreviewContentSoon()
+      }
+    }),
+    // Changing the language of a document closes it and opens it again
+    vscode.workspace.onDidOpenTextDocument((document) => {
+      if (document === vscode.window.activeTextEditor?.document) {
+        updateGutterSoon()
+      }
+    }),
+    vscode.workspace.onDidCloseTextDocument((document) => {
+      gutterPreview.clearDecorations(document)
 
-    context.subscriptions.push(
-      vscode.workspace.onDidChangeTextDocument((e) => {
-        const editor = vscode.window.activeTextEditor
-        if (editor && editor.document === e.document) {
-          triggerUpdate(editor)
-        }
-      })
-    )
-
-    // Update decorations when theme changes
-    context.subscriptions.push(
-      vscode.window.onDidChangeActiveColorTheme(() => {
-        const editor = vscode.window.activeTextEditor
-        if (editor) {
-          gutterPreview.updateDecorations(editor)
-        }
-      })
-    )
-
-    const updateContext = (editor: vscode.TextEditor | undefined) => {
-      if (editor && editor.document.fileName.toLowerCase().endsWith('.svg')) {
-        // Show the view
-        vscode.commands.executeCommand(
-          'setContext',
-          'betterSvg.hasSvgOpen',
-          true
+      // Collapse the preview when the last SVG file is closed
+      if (
+        isSvgFile(document.fileName) &&
+        !vscode.window.visibleTextEditors.some((editor) =>
+          isSvgFile(editor.document.fileName)
         )
-
-        const config = vscode.workspace.getConfiguration('betterSvg')
-        const autoReveal = config.get<boolean>('autoReveal', true)
-
-        if (
-          autoReveal &&
-          editor.document.uri.scheme === 'file' &&
-          previewProvider.isVisible
-        ) {
-          vscode.commands.executeCommand('betterSvg.preview.focus')
-        }
-
-        if (previewProvider) {
-          previewProvider.updatePreview(editor.document)
-        }
-      } else {
-        // If we switched to a non-SVG file, collapse the panel
-        const config = vscode.workspace.getConfiguration('betterSvg')
-        const autoCollapse = config.get<boolean>('autoCollapse', true)
-
-        if (autoCollapse) {
-          vscode.commands.executeCommand(
-            'setContext',
-            'betterSvg.hasSvgOpen',
-            false
-          )
-
-          if (previewProvider) {
-            previewProvider.clearPreview()
-          }
-        }
+      ) {
+        collapsePreview()
       }
-    }
-
-    // Auto-reveal panel when SVG file is opened
-    context.subscriptions.push(
-      vscode.window.onDidChangeActiveTextEditor((editor) => {
-        updateContext(editor)
-      })
+    }),
+    vscode.commands.registerCommand('betterSvg.optimize', optimizeFile),
+    vscode.commands.registerCommand(
+      'betterSvg.optimizeFromHover',
+      optimizeFromHover
     )
-
-    // Update preview when document changes
-    context.subscriptions.push(
-      vscode.workspace.onDidChangeTextDocument((e) => {
-        const editor = vscode.window.activeTextEditor
-        if (
-          editor &&
-          editor.document === e.document &&
-          editor.document.fileName.toLowerCase().endsWith('.svg') &&
-          previewProvider
-        ) {
-          previewProvider.updatePreview(e.document)
-        }
-      })
-    )
-
-    // Collapse preview when SVG file is closed
-    context.subscriptions.push(
-      vscode.workspace.onDidCloseTextDocument((document) => {
-        if (document.fileName.toLowerCase().endsWith('.svg')) {
-          const config = vscode.workspace.getConfiguration('betterSvg')
-          const autoCollapse = config.get<boolean>('autoCollapse', true)
-
-          if (!autoCollapse) {
-            return
-          }
-
-          // Check if there are any other SVG files still open
-          const hasOpenSvg = vscode.window.visibleTextEditors.some((editor) =>
-            editor.document.fileName.toLowerCase().endsWith('.svg')
-          )
-
-          // If no SVG files are open, hide the view
-          if (!hasOpenSvg) {
-            vscode.commands.executeCommand(
-              'setContext',
-              'betterSvg.hasSvgOpen',
-              false
-            )
-
-            if (previewProvider) {
-              previewProvider.clearPreview()
-            }
-          }
-        }
-      })
-    )
-
-    // Auto-reveal if an SVG is already open on activation
-    // Add a small delay to ensure everything is ready
-    setTimeout(() => {
-      const activeEditor = vscode.window.activeTextEditor
-      updateContext(activeEditor)
-    }, 100)
-
-    // Register optimize command
-    context.subscriptions.push(
-      vscode.commands.registerCommand(
-        'betterSvg.optimize',
-        async (uri?: vscode.Uri) => {
-          let document: vscode.TextDocument | undefined
-
-          // If URI is provided (e.g. from context menu or title button), open that document
-          if (uri && uri instanceof vscode.Uri) {
-            try {
-              document = await vscode.workspace.openTextDocument(uri)
-              await vscode.window.showTextDocument(document)
-            } catch (error) {
-              vscode.window.showErrorMessage(
-                `Failed to open document: ${error}`
-              )
-              return
-            }
-          } else {
-            // Fallback to active text editor
-            const editor = vscode.window.activeTextEditor
-            if (editor) {
-              document = editor.document
-            }
-          }
-
-          if (!document) {
-            vscode.window.showErrorMessage('No active editor or file selected')
-            return
-          }
-
-          if (!document.fileName.toLowerCase().endsWith('.svg')) {
-            vscode.window.showErrorMessage('Not an SVG file')
-            return
-          }
-
-          await optimizeSvgDocument(document)
-        }
-      )
-    )
-
-    // Register optimize command from hover
-    context.subscriptions.push(
-      vscode.commands.registerCommand(
-        'betterSvg.optimizeFromHover',
-        async (args?: { uri: string; start: number; length: number }) => {
-          if (!args || !args.uri) {
-            vscode.window.showErrorMessage('No SVG metadata provided')
-            return
-          }
-
-          try {
-            const uri = vscode.Uri.parse(args.uri)
-            const document = await vscode.workspace.openTextDocument(uri)
-            await vscode.window.showTextDocument(document)
-
-            const start = args.start ?? 0
-            const length = args.length ?? 0
-
-            if (length <= 0) {
-              vscode.window.showErrorMessage('Invalid SVG bounds')
-              return
-            }
-
-            const range = new vscode.Range(
-              document.positionAt(start),
-              document.positionAt(start + length)
-            )
-
-            const svgContent = document.getText(range)
-            await optimizeSvgInline(document, svgContent, range)
-          } catch (error) {
-            vscode.window.showErrorMessage(
-              `No SVG found at cursor position (${error})`
-            )
-          }
-        }
-      )
-    )
-  } catch (error: any) {
-    vscode.window.showErrorMessage(
-      'Better SVG: Failed to activate extension!\n' +
-        `Error: ${error.message}\n` +
-        `Stack: ${error.stack?.substring(0, 200)}`
-    )
-    throw error
-  }
+  )
 }
 
-export async function optimizeSvgInline(
-  document: vscode.TextDocument,
-  svgContent: string,
-  range: vscode.Range
-) {
+async function optimizeFile(uri?: unknown) {
+  let document = vscode.window.activeTextEditor?.document
+
+  // If URI is provided (e.g. from context menu or title button), open that document
+  if (uri instanceof vscode.Uri) {
+    try {
+      document = await vscode.workspace.openTextDocument(uri)
+      await vscode.window.showTextDocument(document)
+    } catch (error) {
+      vscode.window.showErrorMessage(`Failed to open document: ${error}`)
+      return
+    }
+  }
+
+  if (!document) {
+    vscode.window.showErrorMessage('No active editor or file selected')
+    return
+  }
+
+  if (!isSvgFile(document.fileName)) {
+    vscode.window.showErrorMessage('Not an SVG file')
+    return
+  }
+
+  await optimizeSvgDocument(document)
+}
+
+async function optimizeFromHover(args?: {
+  uri?: unknown
+  start?: unknown
+  length?: unknown
+}) {
+  const { uri, start, length } = args ?? {}
+  if (
+    typeof uri !== 'string' ||
+    typeof start !== 'number' ||
+    typeof length !== 'number'
+  ) {
+    vscode.window.showErrorMessage('No SVG metadata provided')
+    return
+  }
+
   try {
-    // Inline/framework SVGs must keep classes and unknown attributes (v-if,
-    // className, on:click, ...), so removeClasses is always forced off here.
-    const svgoOptions = getSvgoOptions({ removeClasses: false })
-    const plugins = getSvgoPlugins(svgoOptions)
-    const options = {
-      useCamelCase: ['javascriptreact', 'typescriptreact'].includes(
-        document.languageId
+    const document = await vscode.workspace.openTextDocument(
+      vscode.Uri.parse(uri)
+    )
+    const range = new vscode.Range(
+      document.positionAt(start),
+      document.positionAt(start + length)
+    )
+
+    // The document may have changed since the hover was shown
+    if (!/^<svg\b[\s\S]*<\/svg\s*>$/i.test(document.getText(range))) {
+      vscode.window.showErrorMessage(
+        'The SVG has changed. Hover over it again to optimize it'
       )
+      return
     }
 
-    // Prepare SVG for optimization (convert JSX to valid SVG if needed)
-    const { preparedSvg, wasJsx } = prepareForOptimization(svgContent, options)
-
-    const result = optimize(preparedSvg, {
-      multipass: svgoOptions.multipass,
-      floatPrecision: svgoOptions.floatPrecision,
-      plugins
-    })
-
-    // Convert back to JSX if the original was JSX
-    let finalSvg = finalizeAfterOptimization(result.data, wasJsx, options)
-
-    // Preserve the author's quote style so optimizing an SVG embedded in a
-    // double-quoted string literal doesn't break the surrounding string.
-    finalSvg = matchAttributeQuoteStyle(finalSvg, svgContent)
-
-    const edit = new vscode.WorkspaceEdit()
-    edit.replace(document.uri, range, finalSvg)
-
-    await vscode.workspace.applyEdit(edit)
-
-    const { originalSizeFormatted, optimizedSizeFormatted, savingPercent } =
-      calculateSavings(svgContent, finalSvg)
-
-    vscode.window.showInformationMessage(
-      `SVG optimized. Reduced from ${originalSizeFormatted} to ${optimizedSizeFormatted} (${savingPercent}% saved)`
-    )
+    await vscode.window.showTextDocument(document)
+    await optimizeSvgInline(document, range)
   } catch (error) {
-    vscode.window.showErrorMessage(`Failed to optimize SVG: ${error}`)
+    vscode.window.showErrorMessage(`Failed to open document: ${error}`)
   }
 }
-
-export function deactivate() {}

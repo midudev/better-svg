@@ -291,6 +291,58 @@ describe('collectSvgPreviewCandidates', () => {
   })
 })
 
+describe('collectSvgPreviewCandidates with hostile or huge documents', () => {
+  // Each of these used to block the extension host for seconds or minutes
+  const documents = {
+    'code without any svg': 'function a() { return { b: 1 } }\n'.repeat(50_000),
+    'unclosed svg tags': '<svg a="1">'.repeat(50_000),
+    'unclosed interpolations': `<svg>${'{{ a '.repeat(40_000)}</svg>`,
+    'unclosed expressions': `<svg ${'a={ '.repeat(50_000)}></svg>`,
+    'unclosed styles': `<svg>${'<style'.repeat(40_000)}</svg>`,
+    'unclosed comments': `<svg>${'{/*'.repeat(60_000)}</svg>`,
+    'thousands of different references': `<svg>${Array.from(
+      { length: 12_000 },
+      (_, index) => `<use href="#${index}"/>`
+    ).join('')}</svg>`,
+    'references to a symbol that can not be rendered':
+      `<svg><symbol id="a" stroke="red">${'<path d="M0 0"/>'.repeat(10_000)}{ </symbol></svg>` +
+      '<use href="#a"/>'.repeat(5000),
+    'long words next to Blade': `<svg @if($a)${'a'.repeat(200_000)}></svg>`
+  }
+
+  for (const [name, documentText] of Object.entries(documents)) {
+    it(`handles ${name}`, () => {
+      const start = performance.now()
+      collectSvgPreviewCandidates(documentText, previewOptions)
+      assert.ok(performance.now() - start < 1500)
+    })
+  }
+
+  it('limits how much a document can expand through <use>', () => {
+    const symbol = `<symbol id="a">${'<path d="M0 0"/>'.repeat(10_000)}</symbol>`
+    const candidates = collectSvgPreviewCandidates(
+      `<svg>${symbol}</svg>${'<use href="#a"/>'.repeat(10_000)}`,
+      previewOptions
+    )
+    assert.ok(candidates.length < 200)
+  })
+})
+
+describe('JSX values in previews', () => {
+  it('applies literal values and ignores the dynamic ones', () => {
+    const [candidate] = collectSvgPreviewCandidates(
+      '<svg width={8} height={"8"} viewBox="0 0 8 8"><path strokeWidth={2} fill={\'red\'} stroke={color} clipPath={`url(#${id})`} /></svg>',
+      { ...previewOptions, useCamelCase: true }
+    )
+
+    assert.ok(candidate)
+    const { previewSvg } = candidate
+    assert.ok(previewSvg.includes('width="16" height="16"'))
+    assert.ok(previewSvg.includes('<path stroke-width="2" fill="red"'))
+    assert.doesNotMatch(previewSvg, / (stroke|clip-path)="/)
+  })
+})
+
 describe('findSvgPreviewAtOffset', () => {
   it('prefers the nested use preview over the surrounding svg preview', () => {
     const documentText = `<svg><symbol id="icon" viewBox="0 0 10 10"><path d="M0 0h10v10H0z"/></symbol></svg>

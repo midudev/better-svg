@@ -39,6 +39,11 @@ body {
 button {
   border: 0;
   background: none;
+  color: inherit;
+}
+
+button:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
 }
 
 .preview-wrapper {
@@ -212,8 +217,11 @@ button {
   pointer-events: none;
 }
 
-.color-picker-wrapper {
+.color-picker {
   position: relative;
+}
+
+.color-picker-wrapper {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -307,14 +315,4 @@ input[type='color'] {
   justify-content: center;
   width: 100%;
   height: 100%;
-}
-
-.preview-svg-wrapper svg {
-  max-width: none;
-  max-height: none;
-  display: block;
-}
-
-.preview-svg-wrapper svg:not([fill]) {
-  fill: currentColor;
 }

@@ -2,6 +2,33 @@
 
 All notable changes to the "Better SVG" extension will be documented in this file.
 
+## [Unreleased]
+
+### Security
+
+- Scripts inside an SVG file can no longer run in the preview panel: the SVG is sanitized and the Content Security Policy only allows the extension's own script
+- The `betterSvg.defaultColor` setting of a workspace can no longer inject markup in the preview panel
+- The preview panel can no longer overwrite documents, and hovers can only run the optimize command
+
+### Fixed
+
+- Optimizing an inline SVG no longer writes `__JSX_BASE64__` tokens in the code when the text mixes words and expressions, or when expressions are nested
+- Optimize inline SVGs whose attributes contain code such as `v-if="a && b"` or `@click='foo("bar")'`
+- Optimizing from an outdated hover no longer edits the wrong part of the document
+- Optimizing an SVG whose styles select shapes by name (`path { fill: red }`) no longer changes its colors
+- Optimizing an inline SVG no longer removes the comments inside its event handlers
+- The `betterSvg.removeComments` and `betterSvg.removeDoctype` settings can be disabled
+- Previews apply literal JSX values such as `strokeWidth={2}`
+- Show **Optimize SVG** in the context menu of the Explorer, as documented
+- Nested SVGs, `stroke-width` before `width`, and 3-digit default colors are previewed correctly
+- The styles of an SVG no longer affect the controls of the preview panel
+- The preview panel shows the size of the current SVG instead of the previous one
+
+### Performance
+
+- Editing or hovering large files no longer freezes the editor (a 780 KB script without SVGs took 12 seconds on every edit)
+- Gutter icons are reused while typing and released when the document is closed
+
 ## [0.5.1] - 2026-06-19
 
 ### Added

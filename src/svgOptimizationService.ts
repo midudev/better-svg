@@ -1,9 +1,12 @@
 import * as vscode from 'vscode'
 import { optimize } from 'svgo/browser'
-import { calculateSavings, formatKilobytes } from './utils'
+import {
+  finalizeAfterOptimization,
+  matchAttributeQuoteStyle,
+  prepareForOptimization
+} from './svgTransform'
+import { calculateSavings, formatBytes, formatKilobytes } from './utils'
 import { getSvgoPlugins, type SvgoOptions } from './svgoPlugins'
-
-export { getSvgoPlugins, type SvgoOptions }
 
 /**
  * Read the SVGO options from the user's configuration, allowing callers to
@@ -20,41 +23,92 @@ export function getSvgoOptions(
     removeComments: config.get<boolean>('removeComments', true),
     removeDoctype: config.get<boolean>('removeDoctype', true),
     cleanupIds: config.get<boolean>('cleanupIds', false),
-    floatPrecision: config.get<number>('floatPrecision', 3),
+    // Out of range values make SVGO throw
+    floatPrecision: Math.min(
+      Math.max(Math.round(config.get<number>('floatPrecision', 3)) || 0, 0),
+      10
+    ),
     multipass: config.get<boolean>('multipass', true),
     ...overrides
   }
 }
 
 export async function optimizeSvgDocument(document: vscode.TextDocument) {
-  const svgContent = document.getText()
+  await replaceWithOptimized(
+    document,
+    new vscode.Range(
+      document.positionAt(0),
+      document.positionAt(document.getText().length)
+    ),
+    (source) => runSvgo(source, getSvgoOptions()),
+    formatKilobytes
+  )
+}
 
+export async function optimizeSvgInline(
+  document: vscode.TextDocument,
+  range: vscode.Range
+) {
+  // Inline/framework SVGs must keep classes and unknown attributes (v-if,
+  // className, on:click, ...), so removeClasses is always forced off here.
+  const svgoOptions = getSvgoOptions({ removeClasses: false })
+  const options = {
+    keepComments: !svgoOptions.removeComments,
+    useCamelCase: ['javascriptreact', 'typescriptreact'].includes(
+      document.languageId
+    )
+  }
+
+  await replaceWithOptimized(
+    document,
+    range,
+    (source) => {
+      // Prepare SVG for optimization (convert JSX to valid SVG if needed)
+      const { preparedSvg, wasJsx } = prepareForOptimization(source, options)
+
+      const optimized = runSvgo(preparedSvg, svgoOptions)
+
+      // Preserve the author's quote style so optimizing an SVG embedded in a
+      // double-quoted string literal doesn't break the surrounding string.
+      return matchAttributeQuoteStyle(
+        finalizeAfterOptimization(optimized, wasJsx, options),
+        source
+      )
+    },
+    formatBytes
+  )
+}
+
+function runSvgo(source: string, options: SvgoOptions): string {
+  return optimize(source, {
+    multipass: options.multipass,
+    floatPrecision: options.floatPrecision,
+    plugins: getSvgoPlugins(options, source)
+  }).data
+}
+
+async function replaceWithOptimized(
+  document: vscode.TextDocument,
+  range: vscode.Range,
+  optimizeSource: (source: string) => string,
+  formatSize: (bytes: number) => string
+) {
   try {
-    const svgoOptions = getSvgoOptions()
-    const plugins = getSvgoPlugins(svgoOptions)
-
-    const result = optimize(svgContent, {
-      multipass: svgoOptions.multipass,
-      floatPrecision: svgoOptions.floatPrecision,
-      plugins
-    })
+    const source = document.getText(range)
+    const optimized = optimizeSource(source)
 
     const edit = new vscode.WorkspaceEdit()
-    const fullRange = new vscode.Range(
-      document.positionAt(0),
-      document.positionAt(svgContent.length)
-    )
-    edit.replace(document.uri, fullRange, result.data)
-
-    await vscode.workspace.applyEdit(edit)
+    edit.replace(document.uri, range, optimized)
+    if (!(await vscode.workspace.applyEdit(edit))) {
+      throw new Error('the document could not be edited')
+    }
 
     const { originalSize, optimizedSize, savingPercent } = calculateSavings(
-      svgContent,
-      result.data
+      source,
+      optimized
     )
-
     vscode.window.showInformationMessage(
-      `SVG optimized. Reduced from ${formatKilobytes(originalSize)} to ${formatKilobytes(optimizedSize)} (${savingPercent}% saved)`
+      `SVG optimized. Reduced from ${formatSize(originalSize)} to ${formatSize(optimizedSize)} (${savingPercent}% saved)`
     )
   } catch (error) {
     vscode.window.showErrorMessage(`Failed to optimize SVG: ${error}`)

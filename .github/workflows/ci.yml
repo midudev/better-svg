@@ -5,6 +5,9 @@ on:
     branches:
       - main
 
+permissions:
+  contents: read
+
 # Cancel previous runs for the same branch to avoid duplicated builds
 concurrency:
   group: ci-${{ github.ref }}
@@ -15,11 +18,10 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      # Checkout full repository history (useful for future release workflows)
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
-          fetch-depth: 0
+          persist-credentials: false
 
       # Ensure the package manager version declared in package.json is respected
       - name: Enable Corepack
@@ -27,11 +29,11 @@ jobs:
 
       # Install pnpm explicitly for deterministic CI behavior
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v6
 
       # Align Node.js version with local development (.nvmrc)
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version-file: '.nvmrc'
           cache: 'pnpm'
@@ -41,10 +43,14 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --prefer-offline
 
-      # Validate code quality (non-destructive)
-      # Fails if lint, formatting, or import organization issues exist
-      - name: Validate code quality
+      - name: Check types
         run: pnpm check
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Run tests
+        run: pnpm test
 
       # Compile TypeScript sources to ensure extension integrity
       - name: Compile extension

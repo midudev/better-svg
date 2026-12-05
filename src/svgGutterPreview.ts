@@ -23,11 +23,8 @@ import {
 } from './svgPreview'
 import { formatBytes } from './utils'
 
-interface SvgCacheEntry {
-  dataUri: string
-  sizeBytes: number
-  timestamp: number
-}
+// VS Code truncates longer hovers, which would print the raw data URI.
+const MAX_HOVER_IMAGE_LENGTH = 90_000
 
 interface HoverCommandArgs {
   uri: string
@@ -51,164 +48,134 @@ function getPreviewOptions(
 }
 
 export class SvgHoverProvider implements vscode.HoverProvider {
-  private cache: Map<string, SvgCacheEntry> = new Map()
-  private cacheMaxAge = 5000 // 5 seconds
-
   public provideHover(
     document: vscode.TextDocument,
     position: vscode.Position
   ): vscode.Hover | null {
     // Check if hover is enabled in settings
     const config = vscode.workspace.getConfiguration('betterSvg')
-    const enableHover = config.get<boolean>('enableHover', true)
-    if (!enableHover) {
+    if (!config.get<boolean>('enableHover', true)) {
       return null
     }
 
-    const text = document.getText()
-    const offset = document.offsetAt(position)
     const candidate = findSvgPreviewAtOffset(
-      text,
-      offset,
+      document.getText(),
+      document.offsetAt(position),
       getPreviewOptions(document.languageId, 128)
     )
-
     if (!candidate) {
       return null
     }
 
-    const startPos = document.positionAt(candidate.startIndex)
-    const endPos = document.positionAt(candidate.startIndex + candidate.length)
-    const range = new vscode.Range(startPos, endPos)
-    const sizeBytes = Buffer.byteLength(candidate.source, 'utf8')
-    const cacheKey = `${document.uri.toString()}:${candidate.kind}:${candidate.startIndex}:${candidate.length}:${candidate.previewSvg.length}`
-    const cached = this.cache.get(cacheKey)
-    const now = Date.now()
-    const commandArgs =
-      candidate.kind === 'svg'
-        ? this.buildHoverCommandArgs(document, range)
-        : null
-
-    if (cached && now - cached.timestamp < this.cacheMaxAge) {
-      return this.createHoverFromCache(cached, range, commandArgs)
-    }
-
-    const dataUri = svgToDataUri(candidate.previewSvg)
-    this.cache.set(cacheKey, { dataUri, sizeBytes, timestamp: now })
-
-    return this.createHover(dataUri, sizeBytes, range, commandArgs)
-  }
-
-  private createHover(
-    dataUri: string,
-    sizeBytes: number,
-    range: vscode.Range,
-    commandArgs: HoverCommandArgs | null
-  ): vscode.Hover {
+    const { kind, source, previewSvg, startIndex, length } = candidate
+    const dataUri = svgToDataUri(previewSvg)
     const markdown = new vscode.MarkdownString()
-    markdown.isTrusted = true
-    markdown.supportHtml = true
-    markdown.appendMarkdown(`![SVG Preview](${dataUri})\n\n`)
-    markdown.appendMarkdown(`**Size:** ${formatBytes(sizeBytes)}\n\n`)
+    markdown.isTrusted = { enabledCommands: ['betterSvg.optimizeFromHover'] }
+    markdown.appendMarkdown(
+      dataUri.length > MAX_HOVER_IMAGE_LENGTH
+        ? 'SVG too large to preview\n\n'
+        : `![SVG Preview](${dataUri})\n\n`
+    )
+    markdown.appendMarkdown(
+      `**Size:** ${formatBytes(Buffer.byteLength(source, 'utf8'))}\n\n`
+    )
 
-    if (commandArgs) {
-      const encodedArgs = encodeURIComponent(JSON.stringify(commandArgs))
+    if (kind === 'svg') {
+      const args: HoverCommandArgs = {
+        uri: document.uri.toString(),
+        start: startIndex,
+        length
+      }
       markdown.appendMarkdown(
-        `[⚡ Optimizar SVG](command:betterSvg.optimizeFromHover?${encodedArgs})`
+        `[⚡ Optimize SVG](command:betterSvg.optimizeFromHover?${encodeURIComponent(JSON.stringify(args))})`
       )
     }
 
-    return new vscode.Hover(markdown, range)
-  }
-
-  private createHoverFromCache(
-    cached: SvgCacheEntry,
-    range: vscode.Range,
-    commandArgs: HoverCommandArgs | null
-  ): vscode.Hover {
-    return this.createHover(
-      cached.dataUri,
-      cached.sizeBytes,
-      range,
-      commandArgs
+    return new vscode.Hover(
+      markdown,
+      new vscode.Range(
+        document.positionAt(startIndex),
+        document.positionAt(startIndex + length)
+      )
     )
-  }
-
-  private buildHoverCommandArgs(
-    document: vscode.TextDocument,
-    range: vscode.Range
-  ): HoverCommandArgs {
-    const start = document.offsetAt(range.start)
-    const end = document.offsetAt(range.end)
-    return {
-      uri: document.uri.toString(),
-      start,
-      length: end - start
-    }
-  }
-
-  public clearCache(): void {
-    this.cache.clear()
   }
 }
 
-export class SvgGutterPreview {
-  private decorationTypes: Map<string, vscode.TextEditorDecorationType[]> =
-    new Map()
+type IconDecorations = Map<string, vscode.TextEditorDecorationType>
+
+export class SvgGutterPreview implements vscode.Disposable {
+  /** Decorations of each document, by icon */
+  private readonly decorations = new Map<string, IconDecorations>()
 
   public updateDecorations(editor: vscode.TextEditor) {
-    if (!editor) {
-      return
+    const uri = editor.document.uri.toString()
+    const unused: IconDecorations = this.decorations.get(uri) ?? new Map()
+    const current: IconDecorations = new Map()
+
+    for (const [icon, ranges] of this.getIconRanges(editor)) {
+      // Reuse the decoration when the icon didn't change: creating them is
+      // expensive and makes the gutter flicker while typing.
+      const decoration =
+        unused.get(icon) ??
+        vscode.window.createTextEditorDecorationType({
+          gutterIconPath: vscode.Uri.parse(icon),
+          gutterIconSize: 'contain'
+        })
+
+      unused.delete(icon)
+      current.set(icon, decoration)
+      editor.setDecorations(decoration, ranges)
     }
 
-    const docUri = editor.document.uri.toString()
-
-    // Dispose existing decorations for this document
-    this.disposeDecorationsForUri(docUri)
-
-    // Check if gutter preview is enabled in settings
-    const config = vscode.workspace.getConfiguration('betterSvg')
-    const showGutterPreview = config.get<boolean>('showGutterPreview', true)
-    if (!showGutterPreview) {
-      return
+    unused.forEach((decoration) => decoration.dispose())
+    if (current.size > 0) {
+      this.decorations.set(uri, current)
+    } else {
+      this.decorations.delete(uri)
     }
-
-    const text = editor.document.getText()
-    const candidates = collectSvgPreviewCandidates(
-      text,
-      getPreviewOptions(editor.document.languageId, 16)
-    )
-    const newDecorationTypes: vscode.TextEditorDecorationType[] = []
-
-    for (const candidate of candidates) {
-      const startPos = editor.document.positionAt(candidate.startIndex)
-      // Use a zero-length range at the start of the SVG to ensure only one gutter icon is shown
-      const range = new vscode.Range(startPos, startPos)
-      const dataUri = svgToDataUri(candidate.previewSvg)
-
-      const decorationType = vscode.window.createTextEditorDecorationType({
-        gutterIconPath: vscode.Uri.parse(dataUri),
-        gutterIconSize: 'contain'
-      })
-
-      newDecorationTypes.push(decorationType)
-
-      editor.setDecorations(decorationType, [{ range }])
-    }
-
-    this.decorationTypes.set(docUri, newDecorationTypes)
   }
 
-  private disposeDecorationsForUri(uri: string) {
-    const types = this.decorationTypes.get(uri)
-    if (types) {
-      types.forEach((t) => t.dispose())
-      this.decorationTypes.delete(uri)
-    }
+  public clearDecorations(document: vscode.TextDocument) {
+    const uri = document.uri.toString()
+    this.decorations.get(uri)?.forEach((decoration) => decoration.dispose())
+    this.decorations.delete(uri)
   }
 
   public dispose() {
-    this.decorationTypes.forEach((types) => types.forEach((t) => t.dispose()))
-    this.decorationTypes.clear()
+    this.decorations.forEach((icons) =>
+      icons.forEach((decoration) => decoration.dispose())
+    )
+    this.decorations.clear()
+  }
+
+  private getIconRanges({
+    document
+  }: vscode.TextEditor): Map<string, vscode.Range[]> {
+    const ranges = new Map<string, vscode.Range[]>()
+
+    // Check if gutter preview is enabled in settings
+    const config = vscode.workspace.getConfiguration('betterSvg')
+    if (!config.get<boolean>('showGutterPreview', true)) {
+      return ranges
+    }
+
+    const candidates = collectSvgPreviewCandidates(
+      document.getText(),
+      getPreviewOptions(document.languageId, 16)
+    )
+    for (const { previewSvg, startIndex } of candidates) {
+      const icon = svgToDataUri(previewSvg)
+      const start = document.positionAt(startIndex)
+      // Use a zero-length range at the start of the SVG to ensure only one gutter icon is shown
+      const range = new vscode.Range(start, start)
+      const iconRanges = ranges.get(icon)
+      if (iconRanges) {
+        iconRanges.push(range)
+      } else {
+        ranges.set(icon, [range])
+      }
+    }
+
+    return ranges
   }
 }
