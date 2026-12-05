@@ -23,11 +23,26 @@ All notable changes to the "Better SVG" extension will be documented in this fil
 - Nested SVGs, `stroke-width` before `width`, and 3-digit default colors are previewed correctly
 - The styles of an SVG no longer affect the controls of the preview panel
 - The preview panel shows the size of the current SVG instead of the previous one
+- A root `stroke` is no longer copied to elements whose name starts like a shape, such as `<linearGradient>`
+- Messages about optimized files show small sizes in bytes, like hovers do
+- Editing an SVG no longer resets the zoom of the preview panel: it is only reset when another SVG is shown
+- Gutter icons are only shown in supported languages, like hovers
+- Gutter icons are updated in every visible editor, not only in the active one
+- Hovers work in unsaved files and diffs, like gutter icons; they only offer to optimize documents that can be edited
+- Clicking the preview zooms in again after panning and centering the SVG
+- `betterSvg.autoReveal` reveals the preview panel when it is collapsed, without taking the focus from the editor, and not when diffing SVG files
+- Changing `betterSvg.defaultColor` updates the preview panel without reloading the window
+- Optimizing an inline JSX SVG no longer turns an attribute named like `data-spread-1` into a spread
+- **Optimize SVG** is also available for files with an uppercase `.SVG` extension
+- The Marketplace shows this change log: it is included in the extension package, with the `NOTICE` file
 
 ### Performance
 
 - Editing or hovering large files no longer freezes the editor (a 780 KB script without SVGs took 12 seconds on every edit)
 - Gutter icons are reused while typing and released when the document is closed
+- The extension activates about 8 times faster: SVGO (96% of its code) is only loaded the first time an SVG is optimized
+- The preview panel no longer stays in memory while it is hidden; its zoom, color and background are restored when it is shown again
+- SVGs are no longer sent to the preview panel while it is hidden: it gets the current one when it is shown
 
 ## [0.5.1] - 2026-06-19
 
