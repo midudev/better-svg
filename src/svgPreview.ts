@@ -47,6 +47,8 @@ export interface SvgPreviewOptions extends OptimizationOptions {
 interface SvgSymbolDefinition {
   source: string
   attrs: string
+  /** Checked once: every `<use>` of a symbol with code would check it again */
+  isRenderable: boolean
 }
 
 type SymbolLookup = () => Map<string, SvgSymbolDefinition>
@@ -172,7 +174,11 @@ function createSymbolLookup(
         const attrs = source.match(/^<symbol\b([^>]*)>/i)?.[1] ?? ''
         const id = getAttribute(attrs, 'id')
         if (id) {
-          symbols.set(id, { source, attrs })
+          symbols.set(id, {
+            source,
+            attrs,
+            isRenderable: !hasCode(stripTemplatePlaceholders(source))
+          })
         }
       }
     }
@@ -186,11 +192,11 @@ function buildSvgPreview(
   getSymbols: SymbolLookup,
   options: SvgPreviewOptions
 ): string | null {
-  const svgContent = convertJsxToPreviewSvg(source, options)
-  return preparePreviewSvg(
-    resolveUseReferences(svgContent, getSymbols),
-    options
+  const svgContent = resolveUseReferences(
+    convertJsxToPreviewSvg(source, options),
+    getSymbols
   )
+  return svgContent && preparePreviewSvg(svgContent, options)
 }
 
 function buildSymbolPreview(
@@ -221,7 +227,7 @@ function buildUsePreview(
   }
 
   const symbol = getSymbols().get(referenceId)
-  if (!symbol) {
+  if (!symbol?.isRenderable) {
     return null
   }
 
@@ -232,10 +238,11 @@ function buildUsePreview(
   )
 }
 
+/** Adds the symbols of the document that the SVG uses, if they can be rendered */
 function resolveUseReferences(
   svgContent: string,
   getSymbols: SymbolLookup
-): string {
+): string | null {
   const referencedIds = getUseReferenceIds(svgContent)
   if (referencedIds.length === 0) {
     return svgContent
@@ -251,6 +258,9 @@ function resolveUseReferences(
   const referenceIds = missingIds.filter((id) => symbols.has(id))
   if (referenceIds.length === 0) {
     return svgContent
+  }
+  if (referenceIds.some((id) => !symbols.get(id)?.isRenderable)) {
+    return null
   }
 
   const defs = referenceIds
@@ -279,8 +289,7 @@ function preparePreviewSvg(
   let previewSvg = stripTemplatePlaceholders(svgContent)
 
   // Check this first, so unrenderable SVGs don't cost more than this
-  const validationContent = replaceElements(previewSvg, 'style', () => '')
-  if (validationContent.includes('{') || validationContent.includes('}')) {
+  if (hasCode(previewSvg)) {
     return null
   }
 
@@ -290,6 +299,12 @@ function preparePreviewSvg(
   previewSvg = ensureMinimumSize(previewSvg, options.minSize)
 
   return previewSvg
+}
+
+/** Code left after the conversion, like `{expression}`, can't be rendered */
+function hasCode(svgContent: string): boolean {
+  const withoutStyles = replaceElements(svgContent, 'style', () => '')
+  return withoutStyles.includes('{') || withoutStyles.includes('}')
 }
 
 function ensureXmlns(svgContent: string): string {

@@ -43,6 +43,7 @@ All notable changes to the "Better SVG" extension will be documented in this fil
 - The extension activates about 8 times faster: SVGO (96% of its code) is only loaded the first time an SVG is optimized
 - The preview panel no longer stays in memory while it is hidden; its zoom, color and background are restored when it is shown again
 - SVGs are no longer sent to the preview panel while it is hidden: it gets the current one when it is shown
+- Documents that use many times a symbol that can't be previewed are processed about 12 times faster
 
 ## [0.5.1] - 2026-06-19
 
