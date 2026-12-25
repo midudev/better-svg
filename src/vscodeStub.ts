@@ -3,28 +3,6 @@
  * Positions are plain offsets.
  */
 
-// The tests resolve the `vscode` module to this file: useVscodeStub() points
-// its exports, which are live bindings, to the API of each test.
-export let Uri: any, Range: any, MarkdownString: any, Hover: any
-export let WorkspaceEdit: any, TabInputTextDiff: any, ColorThemeKind: any
-export let window: any, languages: any, commands: any, workspace: any
-
-export function useVscodeStub(api: any) {
-  ;({
-    Uri,
-    Range,
-    MarkdownString,
-    Hover,
-    WorkspaceEdit,
-    TabInputTextDiff,
-    ColorThemeKind,
-    window,
-    languages,
-    commands,
-    workspace
-  } = api)
-}
-
 export function createVscodeStub() {
   const listeners = new Map<string, Set<(event: any) => unknown>>()
   const commands = new Map<string, (...args: any[]) => unknown>()

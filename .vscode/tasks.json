@@ -13,7 +13,7 @@
     {
       "label": "watch",
       "dependsOn": [
-        "npm: watch:tsc",
+        "npm: watch:types",
         "npm: watch:esbuild",
         "npm: watch:webview"
       ],
@@ -51,11 +51,11 @@
     },
     {
       "type": "npm",
-      "script": "watch:tsc",
+      "script": "watch:types",
       "group": "build",
       "problemMatcher": "$tsc-watch",
       "isBackground": true,
-      "label": "npm: watch:tsc",
+      "label": "npm: watch:types",
       "presentation": {
         "group": "watch",
         "reveal": "never"

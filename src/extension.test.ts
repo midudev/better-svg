@@ -1,20 +1,8 @@
-import { afterEach, beforeEach, describe, it, mock } from 'node:test'
+import { afterEach, beforeEach, describe, it, jest, mock } from 'bun:test'
 import assert from 'node:assert'
-import { registerHooks } from 'node:module'
-import {
-  createVscodeStub,
-  useVscodeStub,
-  type VscodeStub
-} from './vscodeStub.ts'
+import { createVscodeStub, type VscodeStub } from './vscodeStub.ts'
 
-// `vscode` only exists inside the editor: the stub takes its place
-const stubUrl = new URL('./vscodeStub.ts', import.meta.url).href
-registerHooks({
-  resolve: (specifier, context, nextResolve) =>
-    specifier === 'vscode'
-      ? { url: stubUrl, shortCircuit: true }
-      : nextResolve(specifier, context)
-})
+mock.module('vscode', () => createVscodeStub().api)
 const { activate } = await import('./extension.ts')
 
 let stub: VscodeStub
@@ -29,9 +17,9 @@ describe('extension', () => {
   const context = { extensionUri: '', subscriptions: [] as any[] }
 
   beforeEach(() => {
-    mock.timers.enable({ apis: ['setTimeout'] })
+    jest.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     stub = createVscodeStub()
-    useVscodeStub(stub.api)
+    mock.module('vscode', () => stub.api)
     context.extensionUri = stub.api.Uri.parse('file:///extension')
     context.subscriptions = []
     activate(context as any)
@@ -39,7 +27,7 @@ describe('extension', () => {
 
   afterEach(() => {
     context.subscriptions.forEach((subscription) => subscription.dispose())
-    mock.timers.reset()
+    jest.useRealTimers()
   })
 
   it('reuses gutter icons while typing and disposes the unused ones', () => {
@@ -47,12 +35,12 @@ describe('extension', () => {
     assert.strictEqual(stub.decorations.length, 1)
 
     stub.edit(document, `text ${ICON}`)
-    mock.timers.tick(500)
+    jest.advanceTimersByTime(500)
     assert.strictEqual(stub.decorations.length, 1)
     assert.strictEqual(stub.activeDecorations(), 1)
 
     stub.edit(document, 'no icons')
-    mock.timers.tick(500)
+    jest.advanceTimersByTime(500)
     assert.strictEqual(stub.activeDecorations(), 0)
   })
 
@@ -74,13 +62,13 @@ describe('extension', () => {
 
     // Edited while another editor is active
     stub.edit(first, ICON.replace('24', '32'))
-    mock.timers.tick(500)
+    jest.advanceTimersByTime(500)
     assert.strictEqual(stub.decorations.length, 3)
     assert.strictEqual(stub.activeDecorations(), 2)
 
     // The icons of both editors use currentColor, which depends on the theme
     stub.edit(first, COLOR_ICON)
-    mock.timers.tick(500)
+    jest.advanceTimersByTime(500)
     stub.changeTheme(1)
     assert.strictEqual(stub.activeDecorations(), 2)
     assert.strictEqual(stub.decorations.length, 5)
@@ -96,7 +84,7 @@ describe('extension', () => {
     const document = stub.open('/a.html', ICON)
     stub.edit(document, ICON.replace('24', '32'))
     context.subscriptions.forEach((subscription) => subscription.dispose())
-    mock.timers.tick(1000)
+    jest.advanceTimersByTime(1000)
 
     assert.strictEqual(stub.activeDecorations(), 0)
     assert.strictEqual(stub.listenerCount(), 0)
@@ -116,7 +104,7 @@ describe('extension', () => {
 
     view.dispose()
     stub.edit(document, '<svg></svg>')
-    mock.timers.tick(150)
+    jest.advanceTimersByTime(150)
     assert.strictEqual(view.messages.at(-1).content, ICON)
   })
 
@@ -126,7 +114,7 @@ describe('extension', () => {
     view.hide()
     const document = stub.open('/a.svg', ICON)
     stub.edit(document, COLOR_ICON)
-    mock.timers.tick(150)
+    jest.advanceTimersByTime(150)
     assert.deepStrictEqual(view.messages, [])
 
     view.show()

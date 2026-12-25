@@ -1,4 +1,4 @@
-import { describe, it } from 'node:test'
+import { afterEach, describe, it, jest } from 'bun:test'
 import assert from 'node:assert'
 import {
   calculateSavings,
@@ -52,19 +52,23 @@ describe('propagateRootStroke', () => {
 })
 
 describe('debounce', () => {
-  it('runs once with the last arguments, unless it is disposed', (t) => {
-    t.mock.timers.enable({ apis: ['setTimeout'] })
+  afterEach(() => {
+    jest.useRealTimers()
+  })
+
+  it('runs once with the last arguments, unless it is disposed', () => {
+    jest.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const calls: number[] = []
     const debounced = debounce((value: number) => calls.push(value), 100)
 
     debounced(1)
     debounced(2)
-    t.mock.timers.tick(100)
+    jest.advanceTimersByTime(100)
     assert.deepStrictEqual(calls, [2])
 
     debounced(3)
     debounced.dispose()
-    t.mock.timers.tick(100)
+    jest.advanceTimersByTime(100)
     assert.deepStrictEqual(calls, [2])
   })
 })

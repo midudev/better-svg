@@ -225,18 +225,18 @@
     "compile": "pnpm check-types && node esbuild.js && pnpm copy-webview",
     "watch": "pnpm run \"/^watch:/\"",
     "watch:esbuild": "node esbuild.js --watch",
-    "watch:tsc": "tsc --noEmit --watch --project tsconfig.json",
     "watch:webview": "node -e \"require('fs').watch('src/webview', () => require('child_process').exec('pnpm copy-webview'))\"",
     "package": "pnpm check-types && node esbuild.js --production && pnpm copy-webview",
     "install:local": "bash scripts/install-local.sh",
     "check": "pnpm check-types",
-    "check-types": "tsc --noEmit",
+    "check-types": "bun check --no-script",
     "copy-webview": "mkdir -p dist/webview && cp src/webview/index.html src/webview/styles.css src/webview/main.js dist/webview/",
-    "test": "node --test src/*.test.ts",
-    "lint": "oxlint",
+    "test": "bun test --parallel=4 --parallel-delay=0",
+    "lint": "bun lint --no-script",
     "debug-svg": "node src/debug_svgo.ts",
-    "format": "oxfmt",
-    "format:check": "oxfmt --check"
+    "format": "bun fmt",
+    "format:check": "bun fmt --check",
+    "watch:types": "bun scripts/watch-types.mjs"
   },
   "devDependencies": {
     "@types/jsdom": "30.0.0",
@@ -244,9 +244,7 @@
     "@types/vscode": "1.85.0",
     "esbuild": "0.28.2",
     "jsdom": "31.0.1",
-    "oxfmt": "0.81.0",
-    "oxlint": "1.96.0",
-    "typescript": "7.0.2"
+    "bun-types": "1.5.0"
   },
   "dependencies": {
     "svgo": "4.1.0"
