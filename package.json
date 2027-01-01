@@ -240,10 +240,10 @@
   },
   "devDependencies": {
     "@types/jsdom": "30.0.0",
-    "@types/node": "26.6.11",
+    "@types/node": "26.6.12",
     "@types/vscode": "1.85.0",
     "esbuild": "0.28.2",
-    "jsdom": "31.0.1",
+    "jsdom": "31.3.0",
     "bun-types": "1.5.0"
   },
   "dependencies": {
